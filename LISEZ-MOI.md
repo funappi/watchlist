@@ -19,7 +19,7 @@ Dans l'appli : bouton en haut à droite, puis « Relier mes appareils ». Colle 
 La clé reste dans le navigateur. Ne l'écris jamais dans ces fichiers.
 
 ## Relier l'extension Autoplay
-Autoplay 2.29.30 (PC) ou 2.31.27 (téléphone), ou plus récent : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
+Autoplay 2.29.31 (PC) ou 2.31.28 (téléphone), ou plus récent : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
 Chaque épisode vu à 90 % est noté dans le Gist. L'appli le lit et avance toute seule.
 
 ## Ce que l'extension Autoplay écrit dans le Gist

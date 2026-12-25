@@ -159,6 +159,21 @@ textarea.field{padding:14px 18px;line-height:1.4;font-size:16px;resize:vertical;
 .dev>div{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:19px;font-weight:800}
 .dev>div span{display:flex;align-items:center;gap:8px;font-size:15px;text-align:right}
 .dev small{font-size:15px;color:#b5b1b9}
+.bulk{display:flex;flex-direction:column;gap:10px}
+.brow{border-radius:20px;background:#2a272f;padding:12px;display:flex;flex-direction:column;gap:9px}
+.brow.warn{box-shadow:inset 0 0 0 2px #ffb46b}
+.brow .btop{display:flex;gap:8px;align-items:center}
+.brow .field{min-height:44px;border-radius:14px;padding:0 12px;font-size:16px;flex:1;min-width:0}
+.brow .x{background:#3a3740;width:40px;height:40px}
+.bres{display:flex;gap:10px;align-items:center;font-size:13.5px;font-weight:700;line-height:1.3;color:#c4c0c8;min-height:52px}
+.bres img{width:38px;height:52px;border-radius:9px;object-fit:cover;flex-shrink:0}
+.bres>span{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.brow select{width:100%;min-width:0;height:38px;border-radius:12px;border:0;background:#17151a;color:#fbf8f4;font:inherit;font-size:14px;font-weight:700;padding:0 8px}
+.bend{display:grid;grid-template-columns:104px 1fr 1fr;gap:6px}
+.bend button{height:40px;border-radius:14px;background:#17151a;color:#c4c0c8;font-size:14px;font-weight:800;text-align:center}
+.bend button[aria-pressed=true]{background:#ffd98a;color:#2e1f00}
+.check{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;min-height:44px}
+.check input{width:22px;height:22px;accent-color:#ffd98a}
 .note{font-size:15px;line-height:1.45;color:#c4c0c8}
 .note a{color:#ffd98a}
 .warn{color:#ffb46b}
@@ -200,6 +215,7 @@ textarea.field{padding:14px 18px;line-height:1.4;font-size:16px;resize:vertical;
 .sugt{margin-top:4px}
 .sugh .gl{width:20px;height:20px;vertical-align:-3px;margin-right:7px}
 .sug a.sp{display:block}
+.sug button.seen{margin-top:0;background:#38343e;color:#fbf8f4}
 .sug button.no{min-height:34px;margin-top:0;background:transparent;color:#c4c0c8;font-size:12.5px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .sugh{margin:16px 0 0 6px;font-size:18px;font-weight:900;line-height:1.1;color:#c4c0c8}
 .sugs{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 14px;scrollbar-width:none;margin:10px -14px 0;padding:0 14px 4px}
@@ -806,6 +822,7 @@ function mergeNope(l) {
   for (const [k, x] of Object.entries(l && typeof l === 'object' ? l : {})) if (/^[at]\d+$/.test(k) && x && num(x.u, 9e15) > (nope[k]?.u || 0)) nope[k] = { on: x.on ? 1 : 0, u: num(x.u, 9e15), t: String(x.t || '').slice(0, 200) };
   store('nope', nope);
 }
+let bulk = load('bulk', null); // liste en cours d'ajout
 let ui = { page: 'anime', view: { anime: 'cours', serie: 'cours', film: 'voir' }, ...load('ui', {}), q: '' };
 let ver = 0, over = null, last = null, dirty = load('dirty', false), toastTimer = 0, savedOk = true;
 
@@ -888,7 +905,68 @@ function place(it) {
   return finished(it) ? 'vus' : 'cours';
 }
 const waiting = (it) => it.type !== 'film' && it.ep === 0 && it.s > 1 && !!net[it.id]?.se && net[it.id].se.length < it.s && !!(net[it.id].air || net[it.id].nx);
-const next = (it) => safeUrl(it.nx || it.url);
+// ---------- Lien « épisode suivant » ----------
+// it.url : dernière page vue sur ton site (Autoplay, ou collée à la main). it.nx : adresse du suivant donnée par Autoplay.
+// it.lk = { s, e : numéros du site sur cette page ; as, ae : où tu en étais ici ; n : 1 si le numéro n'est pas dans l'adresse (liste déroulante) }.
+const AP_EP = 'ap-ep'; // lu par Autoplay : « choisis cet épisode sur la page »
+const siteName = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+// Dernier nombre du chemin qui n'est ni une saison ni une année
+function pathNumber(p) {
+  let pick = null;
+  for (const m of p.matchAll(/\d+/g)) if (!/(^|[-_/])(saison|season|partie|part|s)[-_ ]?$/i.test(p.slice(0, m.index)) && !(m[0].length === 4 && +m[0] >= 1900 && +m[0] <= 2100)) pick = m;
+  return pick;
+}
+const SEASON_IN = /((?:^|[-_/])(?:saison|season|s)[-_]?0*)(\d{1,2})(?!\d)/i;
+// Adresse de l'épisode voulu, à partir de la page connue. Numéro absent de l'adresse : on le demande à Autoplay.
+function jump(url, l, s, e) {
+  const u = new URL(url), pad = (old) => String(e).padStart(old.length, '0');
+  let sure = true;
+  if (s !== l.s) { const m = SEASON_IN.exec(u.pathname); if (m && +m[2] === l.s) u.pathname = u.pathname.replace(SEASON_IN, (_, a) => a + s); else sure = false; }
+  if (!sure) return { href: url, sure };
+  if (!l.n) {
+    const k = ['ep', 'episode', 'e'].find((x) => +u.searchParams.get(x) === l.e && u.searchParams.get(x));
+    if (k) { u.searchParams.set(k, pad(u.searchParams.get(k))); return { href: u.href, sure }; }
+    const m = pathNumber(u.pathname);
+    if (m && +m[0] === l.e) { u.pathname = u.pathname.slice(0, m.index) + pad(m[0]) + u.pathname.slice(m.index + m[0].length); return { href: u.href, sure }; }
+  }
+  return { href: u.href, sure, ask: e };
+}
+// { href, site, s, ep, sure } ou null s'il n'y a pas de lien ou plus rien à voir
+function nextLink(it) {
+  const url = safeUrl(it.url), site = siteName(url);
+  if (!site || place(it) === 'vus') return null;
+  if (it.type === 'film') return { href: phoneLink(url), site, sure: true };
+  const l = it.lk || { s: it.s, e: it.ep, as: it.s, ae: it.ep }, t = (it.s === 0 && course(it)?.all) || total(it), end = it.ep > 0 && t > 0 && it.ep >= t;
+  const done = end && it.s > 0 && (net[it.id]?.se?.length || 0) > it.s;
+  if (end && !done) return null;
+  const s = done ? it.s + 1 : it.s, ep = done ? 1 : it.ep + 1, same = l.as === it.s, whole = l.e > l.ae && l.ae > 0; // whole : le site compte depuis le tout début
+  let r;
+  if (safeUrl(it.nx) && same && l.ae === it.ep && (!done || whole)) r = { href: it.nx, sure: true };
+  else if (same && (!done || whole)) r = jump(url, l, l.s, l.e + it.ep - l.ae + 1);
+  else r = jump(url, l, s, ep);
+  return { href: phoneLink(r.href, r.ask), site, s, ep, sure: r.sure };
+}
+// Téléphone Android : ouvre Firefox Nightly (là où est Autoplay). Ailleurs, ou déjà dans Firefox : lien normal.
+const ANDROID = /Android/i.test(navigator.userAgent), viaNightly = () => ANDROID && !/Firefox/i.test(navigator.userAgent) && conf.nav !== 'ici';
+function phoneLink(href, ask) {
+  const u = new URL(href);
+  if (!viaNightly()) { if (ask) u.hash = AP_EP + '=' + ask; return u.href; }
+  u.hash = '';
+  if (ask) u.search += (u.search ? '&' : '?') + AP_EP + '=' + ask;
+  return 'intent://' + u.href.replace(/^https?:\/\//i, '') + '#Intent;scheme=' + u.protocol.slice(0, -1) + ';package=org.mozilla.fenix;action=android.intent.action.VIEW;S.browser_fallback_url=' + encodeURIComponent(u.href) + ';end';
+}
+const goLink = (g, text, cls, extra = '') => `<a class="${cls}" ${extra} href="${esc(g.href)}"${g.href.startsWith('intent:') ? '' : ' target="_blank"'} rel="noopener">${text}</a>`;
+const goText = (it, g) => (it.type === 'film' ? 'Regarder le film' : !g.sure ? 'Ouvrir le site (saison ' + g.s + ' à choisir)' : g.ep === 1 && g.s > 1 ? 'Commencer la saison ' + g.s : 'Regarder l’épisode ' + g.ep);
+// Lien collé à la main : on lit la saison et l'épisode dans l'adresse
+function readLink(it, text) {
+  let u; try { u = new URL(/^https?:/i.test(text) ? text : 'https://' + text); } catch (e) { return null; }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+  u.hash = '';
+  const q = ['ep', 'episode', 'e'].map((k) => u.searchParams.get(k)).find((x) => /^\d+$/.test(x || ''));
+  const m = pathNumber(u.pathname), named = m && /(episode|épisode|ep|e)[-_ ]?0*$/i.test(decodeURI(u.pathname.slice(0, m.index)));
+  const e = q ? +q : named ? +m[0] : 0, s = +(SEASON_IN.exec(u.pathname)?.[2] || 0);
+  return { url: u.href, nx: '', lk: { s, e, as: s || it.s, ae: e, ...(e ? {} : { n: 1 }) } };
+}
 const left = (it) => { const t = total(it); return t && t >= it.ep ? t - it.ep : null; };
 const days = (it) => (it.t ? Math.max(0, Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(it.t).setHours(0, 0, 0, 0)) / DAY + 0.5)) : null);
 function ago(it, long) {
@@ -1123,13 +1201,14 @@ const VIEWS = {
   },
   card(o) {
     const it = get(o.id), [, bg, fg] = cat(it), film = it.type === 'film', st = state(it), t = (it.s === 0 && course(it)?.all) || total(it), n = net[it.id], pl = place(it);
-    const go = !film && next(it);
+    const go = nextLink(it);
     return sheet(it.title, `
       <div class="fhead">${img(it)}<div><b>${esc(it.title)}</b>${film ? '' : `<div class="num">${it.s ? `<span style="color:${fg}">S${it.s}</span>` : ''}<span>${it.ep}</span></div><small style="color:${fg}">${t ? 'sur ' + t + ' épisodes' : it.ep ? 'épisodes vus' : 'pas commencé'}</small>`}</div></div>
       ${st ? `<div class="state"><p><span class="dot" style="background:${STATE[st.k][0]}"></span>${esc(st.text)}</p><small>Vérifié ${stamp(n.ck)}</small></div>` : ''}
       ${it.find === '-' ? '' : `<button class="again1" data-a="recheck1">${n?.re ? 'Vérification en cours…' : 'Revérifier ce titre'}</button>`}
       ${seasons(it)}${releases(it, st)}${more(it, st)}
-      ${go ? `<a class="wide" style="display:grid;place-items:center;text-decoration:none" href="${esc(go)}" target="_blank" rel="noopener">Regarder l’épisode ${it.ep + 1}</a>` : ''}
+      ${go ? goLink(go, `<span>${goText(it, go)}<small style="display:block;font-size:13px;font-weight:700;opacity:.75">sur ${esc(go.site)}</small></span>`, 'wide', 'style="display:grid;place-items:center;text-decoration:none"') : ''}
+      ${pl === 'vus' ? '' : `<button class="again1" data-a="link">${it.url ? 'Changer le lien du site' : 'Ajouter le lien du site pour l’ouvrir d’ici'}</button>`}
       <button class="wide light" data-a="${film ? 'film' : 'pad'}" data-id="${esc(it.id)}">${film ? (it.ep ? 'Remettre à voir' : 'Marquer comme vu') : 'Changer saison ou épisode'}</button>
       ${it.type === 'anime' ? '' : `<div><p class="lab" style="color:${fg}">Type</p><div class="pair" role="group" aria-label="Type">${[[1, 'Animation'], [0, 'Classique']].map(([k, l]) => `<button data-a="an" data-k="${k}" aria-pressed="${isAnim(it) === !!k}">${l}</button>`).join('')}</div></div>`}
       ${film ? '' : `<div class="three" role="group" aria-label="Ranger dans">${PLACES.map(([k, l]) => `<button data-a="put" data-k="${k}" aria-pressed="${pl === k}">${l}</button>`).join('')}</div>`}
@@ -1138,13 +1217,46 @@ const VIEWS = {
       <div id="likes">${likesHtml(it, fg)}</div>
       <div class="links"><button data-a="fix">Mauvaise affiche ou mauvais titre ?</button><button data-a="del">Supprimer</button></div>`, '', 'background:' + bg);
   },
+  seen(o) {
+    const x = findSug(o.src, o.sid);
+    return sheet('Déjà vu', `<h2>Tu as déjà vu « ${esc(x?.t || '')} » ?</h2>
+      <p class="note">Il ira dans « Vus ». L’appli s’en souviendra et s’en servira pour choisir tes prochaines suggestions.</p>
+      <label class="check"><input type="checkbox" id="noask"> Ne plus me prévenir</label>
+      <div style="display:grid;gap:8px"><button class="wide" data-a="seenok">Oui, déjà vu</button><button class="wide dim" data-a="seenno">Annuler</button></div>`, ' mid') + SHUT;
+  },
+  bulk() {
+    if (!bulk) return sheet('Ajouter une liste', `<h2>Ajouter une liste</h2>
+      <p class="note">Écris ou colle tes titres, un par ligne. L’appli cherche chacun, puis tu vérifies avant d’ajouter.</p>
+      <div class="three" role="group" aria-label="Type">${KINDS.map(([k, l]) => `<button data-a="bkind" data-k="${k}" aria-pressed="${over.kind === k}">${l}s</button>`).join('')}</div>
+      <textarea class="field" id="btext" rows="9" aria-label="Tes titres, un par ligne" placeholder="Naruto&#10;Death Note&#10;One Punch Man">${esc(over.txt || '')}</textarea>
+      ${over.msg ? `<p class="note warn" role="status">${esc(over.msg)}</p>` : ''}
+      <button class="wide" data-a="bgo">Chercher les titres</button>`);
+    return sheet('Vérifie ta liste', `<h2>Vérifie ta liste</h2>
+      <p class="note" id="bsum" role="status" style="padding-right:44px">${bulkSum()}</p>
+      <div><p class="lab">Toute la liste est</p><div class="pair" role="group" aria-label="Toute la liste">${[[0, 'À voir'], [1, 'Déjà vue']].map(([k, l]) => `<button data-a="ball" data-k="${k}" aria-pressed="${bulk.rows.length > 0 && bulk.rows.every((x) => x.seen === k)}">${l}</button>`).join('')}</div></div>
+      <p class="note">Ce que tu marques « Déjà vu » sert aussi à choisir tes prochaines suggestions.</p>
+      <div class="bulk">${bulk.rows.map((x) => `<div class="brow${bulkWarn(x) ? ' warn' : ''}" id="b${x.n}">${bulkRow(x)}</div>`).join('')}</div>
+      <button class="wide" id="bok" data-a="bok">${bulkOk()}</button>
+      <div class="links"><button data-a="breset">Abandonner cette liste</button></div>`);
+  },
+  link(o) {
+    const it = get(o.id), ex = it.url ? siteName(it.url) : '';
+    return sheet('Lien du site', `<h2>Lien du site</h2>
+      <p class="note">Avec Autoplay, le lien se met tout seul dès que tu finis un épisode, et il suit le dernier site utilisé. Sinon, colle ici l’adresse de la page de « ${esc(it.title)} » (la page de l’épisode si possible).</p>
+      ${ex ? `<p class="note">Lien actuel : ${esc(ex)}</p>` : ''}
+      <input class="field" id="slink" type="url" inputmode="url" aria-label="Adresse de la page" placeholder="https://…" autocomplete="off">
+      ${o.msg ? `<p class="note warn" role="status">${esc(o.msg)}</p>` : ''}
+      <button class="wide" data-a="linkok">Enregistrer</button>
+      ${ex ? '<button class="wide dim" data-a="linkno">Enlever le lien</button>' : ''}`);
+  },
   add(o) {
     const fix = o.fix && get(o.fix);
     return sheet('Ajouter', `<h2>${fix ? 'Trouver le bon titre' : 'Ajouter'}</h2>
       ${fix ? '' : `<div class="three" role="group" aria-label="Type">${[['anime', 'Animé'], ['serie', 'Série'], ['film', 'Film']].map(([k, l]) => `<button data-a="kind" data-k="${k}" aria-pressed="${o.kind === k}">${l}</button>`).join('')}</div>`}
       <input class="field" id="name" aria-label="Titre" placeholder="Titre" autocomplete="off" value="${esc(o.txt)}">
       <div class="found" id="found">${found(o)}</div>
-      <button class="wide" data-a="addok">${fix ? 'Chercher avec ce nom' : 'Ajouter à « À voir »'}</button>`);
+      <button class="wide" data-a="addok">${fix ? 'Chercher avec ce nom' : 'Ajouter à « À voir »'}</button>
+      ${fix ? '' : `<button class="wide dim" data-a="bulk">${bulk ? 'Reprendre ma liste (' + many(bulk.rows.length, 'titre') + ')' : 'Ajouter toute une liste'}</button>`}`);
   },
   sync() {
     const d = [['pc', 'PC'], ['tel', 'Téléphone']].map(([k, l]) => [l, ...light(devs[k])]);
@@ -1163,6 +1275,7 @@ const VIEWS = {
       ${conf.tmdb ? '' : '<p class="note">Clé gratuite : crée un compte sur <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, puis Paramètres › API › Demander une clé (usage personnel).<br>Colle le « Jeton d’accès en lecture » ou la « Clé d’API ».</p>'}
       ${o.msg ? `<p class="note${gh.err ? ' warn' : ''}" role="status">${esc(o.msg)}</p>` : ''}
       <button class="wide" data-a="setok">Enregistrer</button>
+      ${ANDROID ? `<div><p class="lab">Ouvrir les épisodes dans</p><div class="pair" role="group" aria-label="Navigateur">${[['nightly', 'Firefox Nightly'], ['ici', 'Ce navigateur']].map(([k, l]) => `<button data-a="nav" data-k="${k}" aria-pressed="${(conf.nav || 'nightly') === k}">${l}</button>`).join('')}</div></div>` : ''}
       <button class="wide dim" data-a="copytxt">Copier toute ma liste en texte (pour une IA)</button>
       <div class="links"><button data-a="copy">Copier ma liste (sauvegarde)</button><button data-a="paste">Restaurer une sauvegarde</button>${conf.token ? '<button data-a="unlink">Oublier mes clés</button>' : ''}</div>
       ${o.paste ? '<textarea class="field" id="backup" rows="3" aria-label="Sauvegarde" placeholder="Colle ta sauvegarde ici"></textarea><button class="wide dim" data-a="restore">Restaurer</button>' : ''}
@@ -1174,7 +1287,7 @@ const VIEWS = {
     const room = n > 9 ? 10 : n > 7 ? 14 : 18, size = n > 9 ? 11.5 : 13, r = n > 9 ? 18 : 23;
     const cut = (x) => (x.length > room ? x.slice(0, room - 1).trim() + '…' : x);
     const list = o.pool.map(get).filter(Boolean);
-    const film = w?.type === 'film', go = w && !film && next(w);
+    const film = w?.type === 'film', go = w && !film && nextLink(w);
     const info = !w ? '' : film ? (w.ep ? 'Déjà vu' : 'Film à voir') : w.ep > 0 ? (left(w) !== null ? left(w) + ' épisode' + (left(w) > 1 ? 's restants' : ' restant') : (w.s ? 'S' + w.s + ', ' : '') + 'épisode ' + w.ep) : 'Pas encore commencé';
     return `<div class="wheel" role="dialog" aria-modal="true" aria-label="La roue"><div>
       <div class="top" style="padding:0"><h2>Je regarde quoi ?</h2><button class="x" data-a="shut" aria-label="Fermer la roue">${icon('M4 4l12 12M16 4 4 16', 18)}</button></div>
@@ -1184,7 +1297,7 @@ const VIEWS = {
         <svg class="hand" aria-hidden="true" viewBox="0 0 52 48"><path d="M6 5h40L26 43Z" fill="#ffd98a" stroke="#1d1233" stroke-width="5" stroke-linejoin="round"/></svg></div>
         ${o.more ? `<p class="note" style="text-align:center">${n} titres tirés au hasard sur ${o.more}</p>` : ''}` : '<p class="empty">Rien dans ce choix pour l’instant.</p>'}
       ${w ? [[3, 50, 24, 0], [94, 46, -30, 2], [8, 63, 18, 4], [90, 65, 40, 6], [28, 67, -20, 7], [70, 68, 30, 5]].map(([x, y, a, c]) => `<span class="conf" style="left:${x}%;top:${y}%;rotate:${a}deg;background:${WCOL[c]}"></span>`).join('') + `<div class="won" style="background:${cat(w)[3]}" role="status"><div>${img(w)}<span><b>${esc(w.title)}</b>${w.t ? `<p>${ago(w, true)}</p>` : ''}<p>${info}</p></span></div>
-        <div class="two"><button data-a="spin">Relancer</button>${go ? `<a class="go" data-a="watch" href="${esc(go)}" target="_blank" rel="noopener">Regarder l’épisode ${w.ep + 1}</a>` : `${film ? `<button class="go" data-a="card" data-id="${esc(w.id)}">Ouvrir sa fiche</button>` : '<button class="go" data-a="watch">Je la regarde</button>'}`}</div></div>`
+        <div class="two"><button data-a="spin">Relancer</button>${go ? goLink(go, goText(w, go), 'go', 'data-a="watch"') : `${film ? `<button class="go" data-a="card" data-id="${esc(w.id)}">Ouvrir sa fiche</button>` : '<button class="go" data-a="watch">Je la regarde</button>'}`}</div></div>`
         : n ? `<button class="wide" style="margin-top:auto;min-height:68px;border-radius:34px;font-size:22px" data-a="spin"${o.spin ? ' aria-disabled="true"' : ''}>${o.spin ? 'Ça tourne…' : 'Lancer la roue'}</button>` : ''}
     </div></div>`;
   }
@@ -1279,6 +1392,21 @@ function addItem(type, title, x) {
   touched();
   return it;
 }
+// Range des titres d'un coup, avec un seul « Annuler ». l : [{ type, title, x (résultat trouvé), seen }]
+function addMany(l, text) {
+  const done = [];
+  for (const { type, title, x, seen, old } of l) {
+    const prev = old || items.find((i) => i.id === slug(type, title)), before = prev && !prev.x ? { ...prev } : null;
+    const it = before ? prev : addItem(type, title, x);
+    if (seen) Object.assign(it, type === 'film' ? { ep: 1 } : { pl: 'vus', vn: net[it.id]?.se?.length || 0, vb: net[it.id]?.by || '' }, { rv: 0, u: Date.now() });
+    done.push({ id: it.id, before });
+  }
+  touched();
+  last = { many: done };
+  toast(text, true);
+  check();
+}
+const seenDone = (x) => addMany([{ type: x.type, title: x.t, x: { find: x.t, aid: x.id, src: x.src, g: x.g }, seen: true }], x.t + ' est dans Vus');
 const ACT = {
   page: (d) => { ui.page = d.k; ui.q = $('#q').value = ''; draw(); scrollTo(0, 0); },
   view: (d) => { ui.view[ui.page] = d.k; draw(); },
@@ -1289,6 +1417,14 @@ const ACT = {
   syncnow: () => { sync(true); paint(); },
   // Tout revérifier sur internet, ou un seul titre (re: 2 = passe devant les autres)
   recheck: () => { if (!navigator.onLine) { toast('Pas d’internet pour l’instant'); return; } for (const it of alive()) if (net[it.id]) net[it.id].re ||= 1; check(); paint(); },
+  link: () => open('link', { id: over.id }),
+  linkok: () => {
+    const it = get(over.id), p = readLink(it, $('#slink').value.trim());
+    if (!p) { over.msg = 'Cette adresse n’est pas valable.'; paint(); return; }
+    change(it.id, p, 'Lien enregistré : ' + siteName(p.url)); ACT.card({ id: it.id });
+  },
+  linkno: () => { const it = get(over.id); change(it.id, { url: '', nx: '', lk: null }, 'Lien enlevé'); ACT.card({ id: it.id }); },
+  nav: (d) => { conf.nav = d.k; store('conf', conf); paint(); },
   recheck1: () => {
     const n = net[over.id];
     if (!navigator.onLine) { toast('Pas d’internet pour l’instant'); return; }
@@ -1317,6 +1453,19 @@ const ACT = {
   gall: () => { over.all = !over.all; paint(); },
   gtog: (d) => { const it = get(over.id); let g = it.g.includes(d.k) ? it.g.filter((x) => x !== d.k) : [...it.g.filter((x) => x !== 'Z'), d.k]; if (!g.length) g = ['Z']; change(it.id, { g, gl: 1 }); paint(); draw(); },
   del: () => { const it = get(over.id); change(it.id, { x: 1 }, it.title + ' supprimé'); shut(); },
+  sugseen: (d) => {
+    const x = findSug(d.src, +d.id);
+    if (!x) return;
+    if (conf.seenok) { seenDone(x); if (over?.name === 'card') refreshLikes(); else if (!over) draw(); return; }
+    open('seen', { src: x.src, sid: x.id, back: over?.name === 'card' ? over.id : '' });
+  },
+  seenok: () => {
+    const o = over, x = findSug(o.src, o.sid);
+    if ($('#noask')?.checked) { conf.seenok = 1; store('conf', conf); }
+    if (x) seenDone(x);
+    if (o.back) ACT.card({ id: o.back }); else shut();
+  },
+  seenno: () => { if (over.back) ACT.card({ id: over.back }); else shut(); },
   sugno: (d) => {
     const key = d.src + +d.id, x = findSug(d.src, +d.id);
     if (!x) return;
@@ -1324,7 +1473,11 @@ const ACT = {
     toast(x.t + ' ne sera plus proposé', true);
     if (over?.name === 'card') refreshLikes(); else if (!over) draw();
   },
-  undo: () => { if (!last) return; if (last.nope) { setNope(last.nope, 0, last.t); last = null; $('#toast').hidden = true; if (over?.name === 'card') refreshLikes(); else if (!over) draw(); return; } const i = items.findIndex((x) => x.id === last.id); if (i >= 0) items[i] = { ...last.before, u: Date.now() }; last = null; touched(); $('#toast').hidden = true; draw(); if (over) paint(); },
+  undo: () => { if (!last) return;
+    if (last.many) {
+      for (const { id, before } of last.many) { const i = items.findIndex((x) => x.id === id); if (i >= 0) items[i] = before ? { ...before, u: Date.now() } : { ...items[i], x: 1, u: Date.now() }; }
+      last = null; touched(); $('#toast').hidden = true; if (over) paint(); else draw(); return;
+    } if (last.nope) { setNope(last.nope, 0, last.t); last = null; $('#toast').hidden = true; if (over?.name === 'card') refreshLikes(); else if (!over) draw(); return; } const i = items.findIndex((x) => x.id === last.id); if (i >= 0) items[i] = { ...last.before, u: Date.now() }; last = null; touched(); $('#toast').hidden = true; draw(); if (over) paint(); },
   add: (d) => open('add', { kind: TYPES[ui.page] ? ui.page : 'anime', txt: d.name || '', res: [] }),
   fix: () => { const it = get(over.id); open('add', { fix: it.id, kind: it.type, txt: find(it)[0], res: [] }); suggest(); },
   kind: (d) => { over.txt = $('#name').value; over.kind = d.k; over.res = []; paint(); suggest(); },
@@ -1338,6 +1491,29 @@ const ACT = {
     if (!v) { $('#name').focus(); return; }
     if (over.fix) { suggest(); return; }
     done(addItem(over.kind, v)); check();
+  },
+  bulk: () => { open('bulk', { kind: over?.kind || (TYPES[ui.page] ? ui.page : 'anime'), txt: '' }); if (bulk) bulkRun(); },
+  bkind: (d) => { over.txt = $('#btext').value; over.kind = d.k; paint(); },
+  bgo: () => {
+    over.txt = $('#btext').value;
+    const l = readTitles(over.txt);
+    if (!l.length) { over.msg = 'Écris au moins un titre.'; paint(); return; }
+    bulk = { rows: l.slice(0, 200).map((q, n) => ({ n, q, name: q, type: over.kind, seen: 0, st: 'w', res: [], k: -1 })) };
+    if (l.length > 200) toast('Seulement les 200 premiers titres sont pris');
+    saveBulk(); paint(); $('.sheet').scrollTop = 0; bulkRun();
+  },
+  ball: (d) => { bulk.rows.forEach((x) => { x.seen = +d.k; }); saveBulk(); paint(); },
+  bseen: (d) => { const x = bulkAt(d.n); x.seen = +d.k; bulkShow(x); paintAll(); },
+  bdel: (d) => { bulk.rows = bulk.rows.filter((x) => x.n !== +d.n); if (!bulk.rows.length) { ACT.breset(); return; } saveBulk(); paint(); },
+  breset: () => { bulk = null; saveBulk(); over.txt = ''; paint(); },
+  bok: () => {
+    const l = bulk.rows.map((x) => [x, bulkState(x)]).filter(([, s]) => s.go).map(([x, s]) => { const f = x.res[x.k]; return { type: bulkType(x), title: x.name.trim(), x: f && { find: f.find || f.title, aid: f.id, src: f.src, g: f.g }, seen: !!x.seen, old: s.old }; });
+    if (!l.length) { toast('Rien de nouveau à ajouter'); return; }
+    const seen = l.filter((x) => x.seen).length, wish = l.length - seen, page = l[0].type;
+    bulk = null; saveBulk();
+    ui.page = page; ui.view[page] = l[0].seen ? 'vus' : 'voir'; ui.q = $('#q').value = '';
+    addMany(l, [wish && many(wish, 'titre') + ' dans À voir', seen && many(seen, 'titre') + ' dans Vus'].filter(Boolean).join(', '));
+    shut();
   },
   sugadd: (d) => {
     const x = findSug(d.src, +d.id);
@@ -1389,7 +1565,7 @@ document.addEventListener('click', (e) => {
 });
 $('#q').addEventListener('input', (e) => { ui.q = e.target.value; draw(); });
 let sugTimer = 0;
-document.addEventListener('input', (e) => { if (e.target.id === 'name') { over.txt = e.target.value; clearTimeout(sugTimer); sugTimer = setTimeout(suggest, 500); } });
+document.addEventListener('input', (e) => { if (e.target.id === 'btext') over.txt = e.target.value; if (e.target.id === 'name') { over.txt = e.target.value; clearTimeout(sugTimer); sugTimer = setTimeout(suggest, 500); } });
 document.addEventListener('keydown', (e) => {
   if (!over) return;
   if (e.key === 'Escape') { shut(); return; }
@@ -1678,6 +1854,8 @@ const job = { on: new Set(), err: {}, timer: 0, last: 0 };
 function learn(it, n) {
   net[it.id] = n;
   if (!it.gl && it.g[0] === 'Z' && n.g?.length) { it.g = n.g; it.u = Date.now(); touched(); }
+  // Rangé dans Vus avant de connaître ses saisons : on les retient maintenant, pour le ressortir si une nouvelle arrive.
+  if (it.pl === 'vus' && !it.vn && n.se?.length) { it.vn = n.se.length; it.vb = n.by || ''; it.u = Date.now(); touched(); }
 }
 // Au plus un affichage toutes les 0,8 s pendant le chargement
 function refreshSoon() {
@@ -1793,7 +1971,7 @@ function forYou() {
   return { ...out, pref };
 }
 const sugUrl = (x) => (x.src === 'a' ? 'https://anilist.co/anime/' + +x.id : 'https://www.themoviedb.org/' + (x.type === 'film' ? 'movie/' : 'tv/') + +x.id + '?language=fr-FR');
-const sugCard = (x, why) => `<article class="sug"><a class="sp" href="${sugUrl(x)}" target="_blank" rel="noopener" aria-label="Voir ${esc(x.t)} sur internet">${safeUrl(x.img) ? `<img src="${esc(x.img)}" alt="" loading="lazy">` : ''}</a><b>${esc(x.t)}</b>${why?.length ? `<small>Car tu as vu ${esc(why.join(' et '))}</small>` : ''}<button data-a="sugadd" data-src="${esc(x.src)}" data-id="${+x.id}" aria-label="Ajouter ${esc(x.t)} à À voir">+ À voir</button><button class="no" data-a="sugno" data-src="${esc(x.src)}" data-id="${+x.id}" aria-label="${esc(x.t)} : pas intéressé">Pas intéressé</button></article>`;
+const sugCard = (x, why) => `<article class="sug"><a class="sp" href="${sugUrl(x)}" target="_blank" rel="noopener" aria-label="Voir ${esc(x.t)} sur internet">${safeUrl(x.img) ? `<img src="${esc(x.img)}" alt="" loading="lazy">` : ''}</a><b>${esc(x.t)}</b>${why?.length ? `<small>Car tu as vu ${esc(why.join(' et '))}</small>` : ''}<button data-a="sugadd" data-src="${esc(x.src)}" data-id="${+x.id}" aria-label="Ajouter ${esc(x.t)} à À voir">+ À voir</button><button class="seen" data-a="sugseen" data-src="${esc(x.src)}" data-id="${+x.id}" aria-label="${esc(x.t)} : déjà vu">Déjà vu</button><button class="no" data-a="sugno" data-src="${esc(x.src)}" data-id="${+x.id}" aria-label="${esc(x.t)} : pas intéressé">Pas intéressé</button></article>`;
 // Page « En ce moment » : bouton à droite de la roue
 function forMe() {
   const r = forYou(), l = Object.keys(TYPES).flatMap((k) => r[k].slice(0, 12)).filter((x) => safeUrl(x.img)).sort((a, b) => b.w - a.w).slice(0, 3);
@@ -1887,7 +2065,7 @@ const FIND = {
   anilist: async (v, film) => (await anilist([v]))[0].filter((m) => (film ? m.format === 'MOVIE' : TV.includes(m.format))).slice(0, 5)
     .map((m) => ({ id: m.id, src: 'a', title: m.title.english || m.title.romaji, img: m.coverImage?.large, year: m.startDate?.year, kind: m.episodes ? m.episodes + ' épisodes' : '', g: genres(m.genres || [], G) })),
   tmdb: async (v, film) => ((await tmdb('search/' + (film ? 'movie' : 'tv'), { query: v })).results || []).slice(0, 5)
-    .map((m) => ({ id: m.id, src: 't', title: m.name || m.title, img: m.poster_path && TMDB_IMG + 'w154' + m.poster_path, year: (m.first_air_date || m.release_date || '').slice(0, 4), kind: '', g: genres(m.genre_ids || [], GT) })),
+    .map((m) => ({ id: m.id, src: 't', title: m.name || m.title, al: [m.original_name, m.original_title].filter(Boolean), img: m.poster_path && TMDB_IMG + 'w154' + m.poster_path, year: (m.first_air_date || m.release_date || '').slice(0, 4), kind: '', g: genres(m.genre_ids || [], GT) })),
   tvmaze: async (v) => (await series(v)).slice(0, 5)
     .map((s) => { const year = yearOf(s.premiered); return { id: s.id, src: 'm', title: s.name, find: s.name + (year ? '|' + year : ''), img: s.image?.medium, year, kind: '', g: genres(s.genres || [], GM) }; }),
   wiki: async (v) => {
@@ -1895,24 +2073,187 @@ const FIND = {
     return l.filter((x) => p.has(x.page)).map((x) => ({ id: p.get(x.page).id, src: 'w', title: x.title, find: x.title + (x.year ? '|' + x.year : ''), img: p.get(x.page).img, year: x.year, kind: '', g: [] }));
   }
 };
+// Résultats pour un nom. from(site) décide quoi faire en cas d'erreur.
+async function lookup(kind, v, from) {
+  const film = kind === 'film';
+  if (kind === 'anime') return from('anilist');
+  let res = conf.tmdb ? await from('tmdb') : [];
+  if (!res.length && film) {
+    const [a, w] = await Promise.all([from('anilist'), from('wiki')]), exact = (x) => norm(x.title) === norm(v);
+    res = [...a, ...w.filter((x) => !a.some((y) => norm(y.title) === norm(x.title) && y.year === x.year))].sort((x, y) => exact(y) - exact(x)).slice(0, 6);
+  } else if (!res.length) res = await from('tvmaze');
+  return res;
+}
 let sugNo = 0;
 async function suggest() {
   const o = over, v = $('#name')?.value.trim(), no = ++sugNo;
   if (o?.name !== 'add' || !v || v.length < 2) return;
-  const film = o.kind === 'film', from = async (site) => { try { return await FIND[site](v, film); } catch (e) { return []; /* hors ligne : on ajoute sans suggestion */ } };
-  let res = [];
-  if (o.kind === 'anime') res = await from('anilist');
-  else {
-    if (conf.tmdb) res = await from('tmdb');
-    if (!res.length && film) {
-      const [a, w] = await Promise.all([from('anilist'), from('wiki')]), exact = (x) => norm(x.title) === norm(v);
-      res = [...a, ...w.filter((x) => !a.some((y) => norm(y.title) === norm(x.title) && y.year === x.year))].sort((x, y) => exact(y) - exact(x)).slice(0, 6);
-    } else if (!res.length) res = await from('tvmaze');
-  }
+  const res = await lookup(o.kind, v, async (site) => { try { return await FIND[site](v, o.kind === 'film'); } catch (e) { return []; /* hors ligne : on ajoute sans suggestion */ } });
   if (over !== o || no !== sugNo) return;
   o.res = res;
   if ($('#found')) $('#found').innerHTML = found(o);
 }
+
+// ---------- Ajouter toute une liste ----------
+// bulk = { rows: [{ n, q (ce que tu as écrit), name (nom gardé), type, seen, st: 'w' à chercher | 'ok' | 'no' introuvable | 'err' hors ligne, res, k (résultat choisi, -1 aucun), sure, man (nom changé à la main) }] }
+// Gardée sur l'appareil : fermer la fenêtre ne perd rien.
+const KINDS = [['anime', 'Animé'], ['serie', 'Série'], ['film', 'Film']];
+function saveBulk() { store('bulk', bulk); }
+const bulkAt = (n) => bulk?.rows.find((x) => x.n === +n);
+// Un titre par ligne (ou séparés par des virgules s'il n'y a qu'une ligne), sans puces ni numéros ni doublons
+function readTitles(text) {
+  let l = text.split(/\r?\n/).filter((x) => x.trim());
+  if (l.length === 1) l = l[0].split(/[,;]/);
+  const seen = new Set();
+  return l.map((x) => x.replace(/^\s*(?:[-*•–—]+\s*|\d{1,3}[.)]\s+)/, '').trim().slice(0, 200)).filter((x) => norm(x) && !seen.has(norm(x)) && seen.add(norm(x)));
+}
+const bulkType = (x) => x.res[x.k]?.type || x.type;
+// Noms et numéros de toute ta liste, refaits au plus toutes les 3 s (sinon lent avec beaucoup de titres)
+let bulkIx = null;
+function bulkOwned() {
+  if (bulkIx && bulkIx.ver === ver && Date.now() - bulkIx.at < 3000) return bulkIx.m;
+  const m = new Map(), put = (k, it) => { if (!m.has(k)) m.set(k, it); };
+  for (const it of alive()) {
+    const n = net[it.id], T = it.type + '|';
+    if (it.aid) put(T + (it.src || (it.type === 'anime' ? 'a' : 't')) + it.aid, it);
+    (n?.ids || []).forEach((i) => put(T + 'a' + i, it));
+    if (n?.tm) put(T + 't' + n.tm, it);
+    for (const k of known(it)) if (norm(k)) put(T + norm(k), it);
+  }
+  bulkIx = { ver, at: Date.now(), m };
+  return m;
+}
+// Déjà dans la liste (même numéro sur le site, ou même nom), ou deux fois dans ce que tu viens d'écrire
+function bulkState(x) {
+  const f = x.res[x.k], type = bulkType(x), m = bulkOwned();
+  if (!norm(x.name)) return { text: 'Écris un nom.' };
+  const old = (f && m.get(type + '|' + f.src + f.id)) || m.get(type + '|' + norm(x.name));
+  if (old) {
+    const pl = place(old), move = x.seen && pl === 'voir';
+    return { old: move ? old : null, go: move, text: `Déjà dans ta liste (${{ cours: 'En cours', voir: 'À voir', vus: 'Vus' }[pl]})` + (move ? ' : sera mis dans Vus.' : ' : rien à faire.') };
+  }
+  const twin = bulk.rows.find((y) => y.n < x.n && bulkType(y) === type && (norm(y.name) === norm(x.name) || (f && y.res[y.k]?.id === f.id && y.res[y.k].src === f.src)));
+  return twin ? { text: `En double avec « ${twin.name} » : ajouté une seule fois.` } : { go: true, text: '' };
+}
+const bulkWarn = (x) => !!bulkState(x).go && !bulkState(x).old && x.st !== 'w' && !x.sure;
+const bulkOk = () => { const n = bulk.rows.filter((x) => bulkState(x).go).length; return n ? 'Ajouter ' + many(n, 'titre') : 'Rien de nouveau à ajouter'; };
+function bulkSum() {
+  const w = bulk.rows.filter((x) => x.st === 'w').length, v = bulk.rows.filter(bulkWarn).length;
+  return w ? `Recherche en cours : encore ${many(w, 'titre')}.${bulkPause ? ' Le site fait patienter un peu.' : ''}` : v ? `${many(v, 'titre')} à vérifier, entouré${v > 1 ? 's' : ''} en orange.` : 'Tout est reconnu. Tu peux ajouter.';
+}
+function bulkRes(x) {
+  const f = x.res[x.k], s = bulkState(x);
+  if (x.st === 'w') return '<span>Recherche…</span>';
+  const what = s.text || (x.st === 'err' ? 'Pas de réponse du site. Il sera ajouté avec ce nom.' : !x.res.length ? 'Introuvable. Corrige le nom, ou il sera ajouté tel quel.' : !f ? (x.sure ? 'Ajouté tel quel, sans affiche.' : 'Pas sûr. Choisis le bon titre ci-dessous, sinon il sera ajouté tel quel.') : x.sure ? 'Reconnu.' : 'Est-ce le bon ?');
+  return `${f && safeUrl(f.img) ? `<img src="${esc(f.img)}" alt="">` : ''}<span>${esc(what)}${norm(x.q) !== norm(x.name) ? ` Tu avais écrit « ${esc(x.q)} ».` : ''}${x.res.length ? `<select data-b="pick" data-n="${x.n}" aria-label="Titre reconnu pour ${esc(x.name)}">${x.res.map((y, k) => `<option value="${k}"${k === x.k ? ' selected' : ''}>${esc(y.title + (y.year ? ' (' + y.year + ')' : '') + (y.type === 'film' && x.type !== 'film' ? ', film' : ''))}</option>`).join('')}<option value="-1"${x.k < 0 ? ' selected' : ''}>Aucun de ceux-là</option></select>` : ''}</span>`;
+}
+const bulkRow = (x) => `<div class="btop"><input class="field" data-b="name" data-n="${x.n}" aria-label="Nom" value="${esc(x.name)}" autocomplete="off"><button class="x" data-a="bdel" data-n="${x.n}" aria-label="Retirer ${esc(x.name)}">${icon('M4 4l12 12M16 4 4 16', 14)}</button></div>
+  <div class="bres">${bulkRes(x)}</div>
+  <div class="bend"><select data-b="type" data-n="${x.n}" aria-label="Type">${KINDS.map(([k, l]) => `<option value="${k}"${k === bulkType(x) ? ' selected' : ''}>${l}</option>`).join('')}</select>${[[0, 'À voir'], [1, 'Déjà vu']].map(([k, l]) => `<button data-a="bseen" data-n="${x.n}" data-k="${k}" aria-pressed="${x.seen === k}">${l}</button>`).join('')}</div>`;
+// Remet à jour une ligne sans toucher au champ où tu es en train d'écrire
+function bulkShow(x) {
+  saveBulk();
+  const el = over?.name === 'bulk' && $('#b' + x.n);
+  if (!el) return;
+  el.classList.toggle('warn', bulkWarn(x));
+  if (el.contains(document.activeElement) && document.activeElement.matches('input')) $('.bres', el).innerHTML = bulkRes(x);
+  else el.innerHTML = bulkRow(x);
+  $('#bsum').innerHTML = bulkSum(); $('#bok').textContent = bulkOk();
+}
+// Boutons « Toute la liste est »
+function paintAll() { document.querySelectorAll('[data-a=ball]').forEach((b) => b.setAttribute('aria-pressed', bulk.rows.every((x) => x.seen === +b.dataset.k))); }
+// Assez proche pour être une faute de frappe, ou un nom raccourci (« Frieren »)
+function close(a, b) {
+  a = norm(a); b = norm(b);
+  if (!a || !b) return false;
+  if (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const now = [i]; for (let j = 1; j <= b.length; j++) now[j] = Math.min(row[j] + 1, now[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = now; }
+  return row[b.length] <= Math.max(a.length, b.length) * 0.35;
+}
+function bulkFound(x, res) {
+  const was = x.man && x.res[x.k], keep = was ? res.findIndex((y) => y.id === was.id && y.src === was.src) : -1;
+  if (x.man && !res.length && was) { x.st = 'ok'; return; } // simple changement de nom : on garde le titre reconnu
+  const exact = (y) => [y.title, ...(y.al || [])].some((k) => norm(k) === norm(x.name)), k = res.findIndex(exact), near = res.findIndex((y) => [y.title, ...(y.al || [])].some((n) => close(n, x.name)));
+  x.res = res; x.k = k >= 0 ? k : keep >= 0 ? keep : near; // rien de proche : ton nom reste, à toi de choisir
+  x.st = res.length ? 'ok' : 'no'; x.sure = k >= 0 || keep >= 0;
+  // Faute de frappe : le vrai nom remplace le tien (jamais après une correction à la main)
+  if (!x.man && x.k >= 0 && !x.sure) x.name = res[x.k].title;
+}
+// Faute de frappe : AniList et les autres veulent le nom exact, Wikipédia tolère les erreurs. Rend 0 à 3 noms corrigés.
+const spelled = new Map();
+async function respell(v) {
+  if (spelled.has(v)) return spelled.get(v);
+  const ask = async (l) => {
+    const c = await fetch(`https://${l}.wikipedia.org/w/api.php?action=opensearch&profile=fuzzy&limit=2&format=json&origin=*&search=` + encodeURIComponent(v), { signal: AbortSignal.timeout(8000) });
+    return c.ok ? (await c.json())[1] || [] : [];
+  };
+  const got = await Promise.all(['fr', 'en'].map((l) => ask(l).catch(() => null)));
+  const l = [...new Map(got.flatMap((x) => x || []).map((x) => x.replace(/\s*\([^)]*\)\s*$/, '').trim()).filter((x) => x && norm(x) !== norm(v)).map((x) => [norm(x), x])).values()].slice(0, 3);
+  if (got.every(Boolean)) spelled.set(v, l);
+  return l;
+}
+// Résultats AniList d'un titre, le plus probable d'abord. Un film d'animation dans une liste d'animés est reconnu comme film.
+function animeRows(m, wanted) {
+  const tv = m.filter((y) => TV.includes(y.format)), film = m.filter((y) => y.format === 'MOVIE'), hit = (y) => names(y).some((k) => norm(k) === norm(wanted));
+  return (tv.some(hit) || (tv.length && !film.some(hit)) ? [...tv, ...film] : [...film, ...tv]).slice(0, 6).map((y) => ({ id: y.id, src: 'a', title: y.title.english || y.title.romaji, al: names(y), img: y.coverImage?.large, year: y.startDate?.year, type: y.format === 'MOVIE' ? 'film' : 'anime', g: genres(y.genres || [], G) }));
+}
+let bulkBusy = false, bulkPause = false;
+async function bulkRun() {
+  if (bulkBusy) return;
+  bulkBusy = true;
+  let fails = 0;
+  for (let l; bulk && (l = bulk.rows.filter((x) => x.st === 'w')).length;) {
+    const an = l[0].type === 'anime', set = an ? l.filter((x) => x.type === 'anime').slice(0, 4) : [l[0]], asked = set.map((x) => [x.name, x.type]);
+    let res = [], ok = true;
+    try {
+      const site = (type, v) => lookup(type, v, (s) => FIND[s](v, type === 'film'));
+      if (an) res = (await anilist(asked.map((x) => x[0]))).map((m, k) => animeRows(m, asked[k][0]));
+      else res = [await site(asked[0][1], asked[0][0])];
+      // Rien trouvé (ou, pour une série ou un film, aucun résultat de ce nom) : on essaie avec l'orthographe corrigée
+      const named = (l, v) => l.some((y) => [y.title, ...(y.al || [])].some((n) => norm(n) === norm(v)));
+      for (let k = 0; k < asked.length; k++) {
+        if (res[k]?.length && (an || named(res[k], asked[k][0]))) continue;
+        const alt = await respell(asked[k][0]);
+        if (!alt.length) continue;
+        if (an) { await wait(2200); res[k] = (await anilist(alt)).map((m, n) => animeRows(m, alt[n])).find((x) => x.length) || []; }
+        else for (const v of alt) { const l = await site(asked[k][1], v); if (named(l, v)) { res[k] = l; break; } if (!res[k].length) res[k] = l; }
+      }
+      fails = 0; bulkPause = false;
+    } catch (e) {
+      ok = false;
+      if (e instanceof Slow) { bulkPause = true; set.forEach(bulkShow); await wait(Math.min(e.s, 90) * 1000); continue; }
+      if (++fails < 3 && navigator.onLine) { await wait(2500); continue; }
+      fails = 0;
+    }
+    set.forEach((x, i) => {
+      if (x.name !== asked[i][0] || x.type !== asked[i][1] || !bulk?.rows.includes(x)) return; // changé entre-temps : cherché de nouveau
+      if (ok) bulkFound(x, res[i] || []); else { x.st = 'err'; x.res = []; x.k = -1; x.sure = false; }
+      bulkShow(x);
+    });
+    await wait(an ? 2200 : conf.tmdb ? 250 : 700);
+  }
+  bulkBusy = false; bulkPause = false;
+  if (over?.name === 'bulk' && bulk && $('#bsum')) $('#bsum').innerHTML = bulkSum();
+}
+let bulkTimer = 0;
+document.addEventListener('input', (e) => {
+  const x = e.target.dataset?.b === 'name' && bulkAt(e.target.dataset.n);
+  if (!x) return;
+  x.name = e.target.value; x.man = 1;
+  clearTimeout(bulkTimer);
+  bulkTimer = setTimeout(() => { if (!bulk?.rows.includes(x)) return; if (norm(x.name)) x.st = 'w'; bulkShow(x); bulkRun(); }, 700);
+});
+document.addEventListener('change', (e) => {
+  const d = e.target.dataset || {}, x = (d.b === 'pick' || d.b === 'type') && bulkAt(d.n);
+  if (!x) return;
+  if (d.b === 'type') { Object.assign(x, { type: e.target.value, st: 'w', res: [], k: -1, sure: false }); bulkShow(x); bulkRun(); return; }
+  const old = x.res[x.k];
+  x.k = +e.target.value; x.sure = true;
+  // Le nom suit le titre choisi, sauf si tu l'as écrit toi-même
+  if (x.k >= 0 && (!x.man || norm(x.name) === norm(old?.title))) x.name = x.res[x.k].title; else if (x.k < 0 && !x.man) x.name = x.q;
+  bulkShow(x);
+});
 
 // ---------- Synchro : un Gist GitHub, un fichier par source ----------
 // suivi-liste.json : écrit par l'appli. pc.json et telephone.json : écrits par Autoplay.
@@ -1929,7 +2270,7 @@ const num = (x, max) => Math.min(max, Math.max(0, Math.floor(+x) || 0));
 function clean(x) {
   if (!x || typeof x.title !== 'string' || !TYPES[x.type]) return null;
   const g = (Array.isArray(x.g) ? x.g : []).filter((k) => CAT[k]);
-  return { id: String(x.id || slug(x.type, x.title)), type: x.type, title: x.title.slice(0, 200), find: String(x.find || ''), aid: num(x.aid, 1e9), g: g.length ? g : ['Z'], gl: x.gl ? 1 : 0, s: num(x.s, 99), rv: x.rv ? 1 : 0, src: ['a', 't', 'm', 'w'].includes(x.src) ? x.src : '', ep: num(x.ep, 99999), tot: num(x.tot, 99999), pl: ['cours', 'voir', 'vus'].includes(x.pl) ? x.pl : '', vn: num(x.vn, 99), vb: ['t', 'm'].includes(x.vb) ? x.vb : '', memo: String(x.memo || '').slice(0, 2000), ...(x.an === 0 || x.an === 1 ? { an: x.an } : {}), url: safeUrl(x.url), nx: safeUrl(x.nx), t: num(x.t, 9e15), u: num(x.u, 9e15), ...(x.x ? { x: 1 } : {}) };
+  return { id: String(x.id || slug(x.type, x.title)), type: x.type, title: x.title.slice(0, 200), find: String(x.find || ''), aid: num(x.aid, 1e9), g: g.length ? g : ['Z'], gl: x.gl ? 1 : 0, s: num(x.s, 99), rv: x.rv ? 1 : 0, src: ['a', 't', 'm', 'w'].includes(x.src) ? x.src : '', ep: num(x.ep, 99999), tot: num(x.tot, 99999), pl: ['cours', 'voir', 'vus'].includes(x.pl) ? x.pl : '', vn: num(x.vn, 99), vb: ['t', 'm'].includes(x.vb) ? x.vb : '', memo: String(x.memo || '').slice(0, 2000), ...(x.an === 0 || x.an === 1 ? { an: x.an } : {}), url: safeUrl(x.url), nx: safeUrl(x.nx), ...(x.lk ? { lk: { s: num(x.lk.s, 99), e: num(x.lk.e, 99999), as: num(x.lk.as, 99), ae: num(x.lk.ae, 99999), ...(x.lk.n ? { n: 1 } : {}) } } : {}), t: num(x.t, 9e15), u: num(x.u, 9e15), ...(x.x ? { x: 1 } : {}) };
 }
 function merge(remote) {
   const by = new Map(items.map((x) => [x.id, x]));
@@ -1956,10 +2297,12 @@ function absorb(file) {
     let it = near.find((i) => known(i).some((x) => x && exact.has(norm(x)))) || (type !== 'film' && near.find((i) => known(i).some((x) => x && roots.has(root(x)))));
     if (it && at <= (it.t || 0)) continue;
     if (!it) { if (items.some((i) => i.x && exact.has(norm(i.title)) && i.u > at)) continue; it = addItem(type, e.title.trim()); it.s = s; }
+    // Site sans numéro de saison dans l'adresse : Autoplay dit « saison 1 ». Si c'est l'épisode juste après le tien, c'est bien ta saison.
+    if (s === 1 && it.s > 1 && ep === it.ep + 1 && !SEASON_IN.test(e.url || '')) s = it.s;
     if (type !== 'film' && it.s > 0) { const t = net[it.id]?.se?.[(s || it.s) - 1]?.ep, c = t && s < 2 && ep > t && split(it, ep); if (c) [s, ep] = c; }
     if (type === 'film') it.ep = 1;
     else if (it.s === 0 ? ep > it.ep : s > it.s || (s === it.s && ep > it.ep) || (!s && ep > it.ep)) { if (it.s && s) { if (s !== it.s) it.tot = 0; it.s = s; } it.ep = ep; it.pl = ''; }
-    Object.assign(it, { t: at, url: safeUrl(e.url), nx: safeUrl(e.next), u: Math.max(at, it.u + 1) });
+    Object.assign(it, { t: at, url: safeUrl(e.url), nx: safeUrl(e.next), lk: { s: num(e.s, 99), e: num(e.ep, 99999), as: it.s && s ? s : it.s, ae: ep, ...(e.list ? { n: 1 } : {}) }, u: Math.max(at, it.u + 1) });
     n++;
   }
   return n;
