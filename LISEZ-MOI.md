@@ -19,14 +19,21 @@ Dans l'appli : bouton en haut à droite, puis « Relier mes appareils ». Colle 
 La clé reste dans le navigateur. Ne l'écris jamais dans ces fichiers.
 
 ## Relier l'extension Autoplay
-Autoplay 2.29.31 (PC) ou 2.31.28 (téléphone), ou plus récent : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
+Autoplay 2.29.32 (PC) ou 2.31.29 (téléphone), ou plus récent : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
 Chaque épisode vu à 90 % est noté dans le Gist. L'appli le lit et avance toute seule.
+
+## Mes sites
+Réglages, puis « Mes sites » : tes sites pour les animés, les séries et les films, avec un préféré pour chaque type.
+Un site a changé d'adresse ? « Remplacer », colle la nouvelle, et tous ses titres suivent. Si tu regardes un épisode à la nouvelle adresse avec Autoplay, l'appli te le propose toute seule.
+Dans la fenêtre d'Autoplay, « utiliser ce site pour » ajoute le site ouvert et en fait le préféré.
+Les adresses restent dans ton navigateur et ton Gist, jamais dans ces fichiers.
 
 ## Ce que l'extension Autoplay écrit dans le Gist
 Fichier `pc.json` (Chrome) ou `telephone.json` (Firefox) :
 
     { "updatedAt": 1798000000000,
       "items": [ { "title": "Dr. Stone", "type": "anime", "s": 4, "ep": 9,
-                   "url": "https://…/9", "next": "https://…/10", "at": 1798000000000 } ] }
+                   "url": "https://…/9", "next": "https://…/10", "at": 1798000000000 } ],
+      "sites": [ { "url": "https://…", "type": "anime", "at": 1798000000000 } ] }
 
 `type` : anime, serie ou film. Les dates sont en millisecondes.
