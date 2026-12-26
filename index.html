@@ -246,9 +246,7 @@ textarea.field{padding:14px 18px;line-height:1.4;font-size:16px;resize:vertical;
 .sheet h2{overflow-wrap:anywhere}
 .chips button{max-width:100%;overflow-wrap:anywhere}
 .pair.tall button{height:auto;min-height:52px;padding:6px 10px;line-height:1.2}
-.move{display:flex;flex-direction:column;gap:12px;max-width:560px;margin-bottom:18px;padding:16px;border:2px solid #ffd98a;border-radius:24px;background:#2e2b33;overflow-wrap:anywhere}
-.move b{color:#ffd98a}
-.move>div{display:grid;gap:8px}
+.sub{display:block;font-size:13px;font-weight:700;opacity:.75}
 @media(max-width:370px){.duo .ask span{font-size:18px}.duo .ask{padding-left:13px;padding-right:13px}h1{font-size:27px}.eps{font-size:41px}.views{gap:14px}.views button{font-size:15px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -834,7 +832,7 @@ let net = load('net', {});
 let sug = load('sug', {});
 let conf = load('conf', { token: '', gist: '', tmdb: '' });
 let devs = load('devs', {});
-// Mes sites : { hôte: { u, url (origine), k: ['anime'…], x: 1 retiré, to: remplaçant proposé, sm: 1 même site déménagé, no: [remplaçants refusés] } }
+// Mes sites : { hôte: { u, url (origine), k: ['anime'…], x: 1 retiré, ask: 1 question en attente, from: l’ancien site probable, sm: 1 même site déménagé, mute: 1 ne plus le proposer } }
 let spots = load('spots', {});
 // Site préféré par type : { anime: { h, u } }
 let fav = load('fav', {});
@@ -931,7 +929,6 @@ const waiting = (it) => it.type !== 'film' && it.ep === 0 && it.s > 1 && !!net[i
 // ---------- Lien « épisode suivant » ----------
 // it.url : dernière page vue sur ton site (Autoplay, ou collée à la main). it.nx : adresse du suivant donnée par Autoplay.
 // it.lk = { s, e : numéros du site sur cette page ; as, ae : où tu en étais ici ; n : 1 si le numéro n'est pas dans l'adresse (liste déroulante) }.
-const AP_EP = 'ap-ep'; // lu par Autoplay : « choisis cet épisode sur la page »
 const siteName = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 // Dernier nombre du chemin qui n'est ni une saison ni une année
 function pathNumber(p) {
@@ -940,53 +937,77 @@ function pathNumber(p) {
   return pick;
 }
 const SEASON_IN = /((?:^|[-_/])(?:saison|season|s)[-_]?0*)(\d{1,2})(?!\d)/i;
-// Adresse de l'épisode voulu, à partir de la page connue. Numéro absent de l'adresse : on le demande à Autoplay.
+// Adresse de l'épisode voulu, à partir de la page connue : on change la saison et l'épisode quand on les y reconnaît.
 function jump(url, l, s, e) {
   const u = new URL(url), pad = (old) => String(e).padStart(old.length, '0');
-  let sure = true;
-  if (s !== l.s) { const m = SEASON_IN.exec(u.pathname); if (m && +m[2] === l.s) u.pathname = u.pathname.replace(SEASON_IN, (_, a) => a + s); else sure = false; }
-  if (!sure) return { href: url, sure };
+  if (s !== l.s && +SEASON_IN.exec(u.pathname)?.[2] === l.s) u.pathname = u.pathname.replace(SEASON_IN, (_, a) => a + s);
   if (!l.n) {
     const k = ['ep', 'episode', 'e'].find((x) => +u.searchParams.get(x) === l.e && u.searchParams.get(x));
-    if (k) { u.searchParams.set(k, pad(u.searchParams.get(k))); return { href: u.href, sure }; }
+    if (k) { u.searchParams.set(k, pad(u.searchParams.get(k))); return u.href; }
     const m = pathNumber(u.pathname);
-    if (m && +m[0] === l.e) { u.pathname = u.pathname.slice(0, m.index) + pad(m[0]) + u.pathname.slice(m.index + m[0].length); return { href: u.href, sure }; }
+    if (m && +m[0] === l.e) u.pathname = u.pathname.slice(0, m.index) + pad(m[0]) + u.pathname.slice(m.index + m[0].length);
   }
-  return { href: u.href, sure, ask: e };
+  return u.href;
 }
-// Lien vers l'accueil du site : on connaît le site de ce titre, pas encore sa page.
-const homeOnly = (u) => { const x = new URL(u); return x.pathname === '/' && !x.search; };
-// { href, site, s, ep, sure } ou null s'il n'y a pas de lien ou plus rien à voir
+// Accueil ou liste générale : on connaît le site de ce titre, pas encore sa page.
+const LIST_PAGE = /^(animes?|mangas?|catalogue|catalog|series?|films?|movies?|home|accueil|search|recherche|index\.\w+|streaming)$/i;
+function homeOnly(url) {
+  const x = new URL(url), p = x.pathname.split('/').filter(Boolean);
+  return p.length < 2 && (!p.length || LIST_PAGE.test(p[0])) && [...x.searchParams.keys()].every((k) => k.startsWith('ap-'));
+}
+const noParen = (x) => String(x || '').replace(/\s*\([^()]*\)\s*$/, ''); // « Shameless (US) » → « Shameless »
+// Pour Autoplay, ajouté à l'adresse : épisode et saison DU SITE, noms du titre, type ; ap-find : la page est à chercher.
+function apArgs(it, s, e, find) {
+  const seen = new Set(), t = [];
+  for (const x of [it.title, ...known(it)]) {
+    const v = Array.from(noParen(x).replace(/\|/g, ' ').trim()).slice(0, 80).join(''), k = norm(v) || v;
+    if (v && !seen.has(k)) { seen.add(k); t.push(v); }
+  }
+  return { ...(e > 0 ? { 'ap-ep': e } : {}), ...(s > 0 ? { 'ap-s': s } : {}), 'ap-t': t.slice(0, 3).join('|'), 'ap-k': it.type, ...(find ? { 'ap-find': 1 } : {}) };
+}
+// { href, site, s, ep, find } ou null s'il n'y a plus rien à voir ou aucun site connu. find : page inconnue, Autoplay la cherche.
 function nextLink(it) {
-  const url = safeUrl(it.url), site = siteName(url);
-  if (!site || homeOnly(url) || place(it) === 'vus') return null;
-  if (it.type === 'film') return { href: phoneLink(url), site, sure: true };
-  const l = it.lk || { s: it.s, e: it.ep, as: it.s, ae: it.ep }, t = (it.s === 0 && course(it)?.all) || total(it), end = it.ep > 0 && t > 0 && it.ep >= t;
+  if (place(it) === 'vus') return null;
+  const url = safeUrl(it.url), own = siteName(url), site = own || favOf(it.type), find = !own || homeOnly(url);
+  if (!site) return null;
+  const page = find ? (own ? new URL(url).origin : origin(site)) + '/' : url;
+  if (it.type === 'film') return { href: phoneLink(page, find ? apArgs(it, 0, 0, true) : null), site, find };
+  const l = (own && it.lk) || { s: it.s, e: it.ep, as: it.s, ae: it.ep }, t = (it.s === 0 && course(it)?.all) || total(it), end = it.ep > 0 && t > 0 && it.ep >= t;
   const done = end && it.s > 0 && (net[it.id]?.se?.length || 0) > it.s;
   if (end && !done) return null;
-  const s = done ? it.s + 1 : it.s, ep = done ? 1 : it.ep + 1, same = l.as === it.s, whole = l.e > l.ae && l.ae > 0; // whole : le site compte depuis le tout début
-  let r;
-  if (safeUrl(it.nx) && same && l.ae === it.ep && (!done || whole)) r = { href: it.nx, sure: true };
-  else if (same && (!done || whole)) r = jump(url, l, l.s, l.e + it.ep - l.ae + 1);
-  else r = jump(url, l, s, ep);
-  return { href: phoneLink(r.href, r.ask), site, s, ep, sure: r.sure };
+  const s = done ? it.s + 1 : it.s, ep = done ? 1 : it.ep + 1, whole = l.e > l.ae && l.ae > 0; // whole : le site compte depuis le tout début
+  const theirs = l.as === it.s && (!done || whole); // la numérotation de la page connue vaut pour l'épisode voulu
+  // Autoplay dit « saison 1 » (ou rien) quand le site n'en montre pas : on donne alors la tienne.
+  const siteS = !theirs || (!whole && (!l.s || (l.s === 1 && !SEASON_IN.test(url)))) ? s : l.s;
+  const siteE = theirs ? l.e + it.ep - l.ae + 1 : ep;
+  const href = find ? page : theirs && l.ae === it.ep && safeUrl(it.nx) ? it.nx : jump(url, l, theirs ? l.s : s, siteE);
+  return { href: phoneLink(href, apArgs(it, siteS, siteE, find)), site, s, ep, find };
 }
 // Téléphone Android : ouvre Firefox Nightly (là où est Autoplay). Ailleurs, ou déjà dans Firefox : lien normal.
 const ANDROID = /Android/i.test(navigator.userAgent), viaNightly = () => ANDROID && !/Firefox/i.test(navigator.userAgent) && conf.nav !== 'ici';
-function phoneLink(href, ask) {
-  const u = new URL(href);
-  if (!viaNightly()) { if (ask) u.hash = AP_EP + '=' + ask; return u.href; }
-  u.hash = '';
-  if (ask) u.search += (u.search ? '&' : '?') + AP_EP + '=' + ask;
+// Les « ap-… » ajoutés par l'appli ne font pas partie de l'adresse de la page.
+const noAp = (x) => x.slice(1).split('&').filter((p) => p && !/^ap-[a-z]+(=|$)/.test(p)).join('&');
+function noParams(url) {
+  if (!/[?&#]ap-/.test(url)) return url;
+  const u = new URL(url);
+  u.search = noAp(u.search); u.hash = noAp(u.hash);
+  return u.href;
+}
+// args : paramètres pour Autoplay, dans le « # » (PC) ou dans la requête (lien Android, où « # » introduit #Intent).
+function phoneLink(href, args) {
+  const u = new URL(href), q = Object.entries(args || {}).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&'), join = (a, b) => (a && b ? a + '&' + b : a || b);
+  const query = noAp(u.search), hash = noAp(u.hash);
+  if (!viaNightly()) { u.search = query; u.hash = join(hash, q); return u.href; }
+  u.search = join(query, q); u.hash = hash.replace(/#/g, '%23');
   return 'intent://' + u.href.replace(/^https?:\/\//i, '') + '#Intent;scheme=' + u.protocol.slice(0, -1) + ';package=org.mozilla.fenix;action=android.intent.action.VIEW;S.browser_fallback_url=' + encodeURIComponent(u.href) + ';end';
 }
 const goLink = (g, text, cls, extra = '') => `<a class="${cls}" ${extra} href="${esc(g.href)}"${g.href.startsWith('intent:') ? '' : ' target="_blank"'} rel="noopener">${text}</a>`;
-const goText = (it, g) => (it.type === 'film' ? 'Regarder le film' : !g.sure ? 'Ouvrir le site (saison ' + g.s + ' à choisir)' : g.ep === 1 && g.s > 1 ? 'Commencer la saison ' + g.s : 'Regarder l’épisode ' + g.ep);
+const goText = (it, g) => (it.type === 'film' ? 'Regarder le film' : g.ep === 1 && g.s > 1 ? 'Commencer la saison ' + g.s : 'Regarder l’épisode ' + g.ep);
 // Lien collé à la main : on lit la saison et l'épisode dans l'adresse
 function readLink(it, text) {
   let u; try { u = new URL(/^https?:/i.test(text) ? text : 'https://' + text); } catch (e) { return null; }
   if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
-  u.hash = '';
+  u.hash = ''; u.search = noAp(u.search);
   const q = ['ep', 'episode', 'e'].map((k) => u.searchParams.get(k)).find((x) => /^\d+$/.test(x || ''));
   const m = pathNumber(u.pathname), named = m && /(episode|épisode|ep|e)[-_ ]?0*$/i.test(decodeURI(u.pathname.slice(0, m.index)));
   const e = q ? +q : named ? +m[0] : 0, s = +(SEASON_IN.exec(u.pathname)?.[2] || 0);
@@ -1179,7 +1200,7 @@ function draw() {
     const l = mine.filter((it) => place(it) === ui.view[ui.page]), unk = kd === 'tout' ? 0 : all.filter((it) => place(it) === ui.view[ui.page] && isAnim(it) === undefined).length;
     html = (l.length ? groups(l) : `<p class="empty">${kd !== 'tout' ? 'Rien ne correspond à ce filtre ici.' : { cours: 'Rien en cours ici. Ajoute un titre avec le bouton +.', voir: 'Rien à voir ici pour l’instant.', vus: 'Rien ici pour l’instant. Ce que tu termines se range ici tout seul.' }[ui.view[ui.page]]}</p>`) + (unk ? `<p class="note">${unk} titre${unk > 1 ? 's' : ''} sans type connu : choisis-le dans ${unk > 1 ? 'leur' : 'sa'} fiche.</p>` : '');
   }
-  show($('main'), banner() + html);
+  show($('main'), html);
   show($('nav div'), [['moment', 'Moment'], ...Object.entries(TYPES)].map(([k, l]) => `<button data-a="page" data-k="${k}"${ui.page === k || (sg && k === 'moment') ? ' aria-current="page"' : ''}>${l}</button>`).join(''));
   store('ui', ui);
 }
@@ -1226,14 +1247,13 @@ const VIEWS = {
   },
   card(o) {
     const it = get(o.id), [, bg, fg] = cat(it), film = it.type === 'film', st = state(it), t = (it.s === 0 && course(it)?.all) || total(it), n = net[it.id], pl = place(it);
-    const go = nextLink(it), at = siteName(it.url), seek = pl === 'vus' || (at && !homeOnly(it.url)) ? '' : at || favOf(it.type);
+    const go = nextLink(it);
     return sheet(it.title, `
       <div class="fhead">${img(it)}<div><b>${esc(it.title)}</b>${film ? '' : `<div class="num">${it.s ? `<span style="color:${fg}">S${it.s}</span>` : ''}<span>${it.ep}</span></div><small style="color:${fg}">${t ? 'sur ' + t + ' épisodes' : it.ep ? 'épisodes vus' : 'pas commencé'}</small>`}</div></div>
       ${st ? `<div class="state"><p><span class="dot" style="background:${STATE[st.k][0]}"></span>${esc(st.text)}</p><small>Vérifié ${stamp(n.ck)}</small></div>` : ''}
       ${it.find === '-' ? '' : `<button class="again1" data-a="recheck1">${n?.re ? 'Vérification en cours…' : 'Revérifier ce titre'}</button>`}
       ${seasons(it)}${releases(it, st)}${more(it, st)}
-      ${go ? goLink(go, `<span>${goText(it, go)}<small style="display:block;font-size:13px;font-weight:700;opacity:.75">sur ${esc(go.site)}</small></span>`, 'wide', 'style="display:grid;place-items:center;text-decoration:none"') : ''}
-      ${seek ? goLink({ href: phoneLink(origin(seek)) }, `<span>Chercher sur ${esc(seek)}<small style="display:block;font-size:13px;font-weight:700;opacity:.75">le titre est copié, colle-le dans la recherche</small></span>`, 'wide', `data-a="seek" data-id="${esc(it.id)}" style="display:grid;place-items:center;text-decoration:none"`) : ''}
+      ${go ? goLink(go, `<span>${goText(it, go)}<small style="display:block;font-size:13px;font-weight:700;opacity:.75">sur ${esc(go.site)}${go.find ? ' · Autoplay cherche le titre' : ''}</small></span>`, 'wide', `${go.find ? `data-a="seek" data-id="${esc(it.id)}" ` : ''}style="display:grid;place-items:center;text-decoration:none"`) : ''}
       ${pl === 'vus' ? '' : `<button class="again1" data-a="link">${it.url ? 'Changer le lien du site' : 'Ajouter le lien du site pour l’ouvrir d’ici'}</button>`}
       <button class="wide light" data-a="${film ? 'film' : 'pad'}" data-id="${esc(it.id)}">${film ? (it.ep ? 'Remettre à voir' : 'Marquer comme vu') : 'Changer saison ou épisode'}</button>
       ${it.type === 'anime' ? '' : `<div><p class="lab" style="color:${fg}">Type</p><div class="pair" role="group" aria-label="Type">${[[1, 'Animation'], [0, 'Classique']].map(([k, l]) => `<button data-a="an" data-k="${k}" aria-pressed="${isAnim(it) === !!k}">${l}</button>`).join('')}</div></div>`}
@@ -1317,12 +1337,18 @@ const VIEWS = {
         ${o.msg ? `<p class="note warn" role="status">${esc(o.msg)}</p>` : ''}
         <button class="wide" data-a="swapgo">Continuer</button>`);
     }
-    const n = many(moving(o.from, o.to, o.same).length, 'titre');
+    const n = many(linked(o.from).length, 'titre');
     return sheet('Remplacer un site', `<h2>Passer sur ${esc(o.to)} ?</h2>
       <div class="pair tall" role="group" aria-label="Genre de changement">${[[1, 'Même site, nouvelle adresse'], [0, 'Un autre site']].map(([k, l]) => `<button data-a="swapsame" data-k="${k}" aria-pressed="${!!o.same === !!k}">${l}</button>`).join('')}</div>
       <p class="note">${o.same ? `${n} : les liens gardent la même page, ta saison et ton épisode ne bougent pas.` : `${n} : les pages ne sont pas rangées pareil, donc les anciens liens sont enlevés. Le bouton de chaque fiche ouvrira ${esc(o.to)}, et Autoplay mettra le bon lien au premier épisode.`}</p>
       <button class="wide" data-a="swapok">Remplacer</button>
       <button class="wide dim" data-a="shut">Annuler</button>`);
+  },
+  newsite(o) {
+    return sheet('Nouveau lien', `<h2>Nouveau lien</h2>
+      <p class="note" style="padding-right:44px">Tu regardes maintenant sur ${esc(o.h)}. Que veux-tu faire ?</p>
+      ${rivals(o.h).slice(0, 6).map((a, i) => { const n = linked(a).length; return `<button class="wide${i ? ' light' : ''}" data-a="newswap" data-h="${esc(a)}">Remplacer ${esc(a)}<small class="sub">${n ? many(n, 'titre') + (sameSite(a, o.h) ? ' : les liens suivent' : ' : à rechercher sur le nouveau site') : 'aucun titre'}</small></button>`; }).join('')}
+      <button class="wide dim" data-a="newkeep">Ajouter en plus<small class="sub">je garde tous mes sites</small></button>`);
   },
   settings(o) {
     return sheet('Réglages', `<h2>Réglages</h2>
@@ -1480,9 +1506,9 @@ const ACT = {
   linkok: () => {
     const it = get(over.id), p = readLink(it, $('#slink').value.trim());
     if (!p) { over.msg = 'Cette adresse n’est pas valable.'; paint(); return; }
-    change(it.id, p, 'Lien enregistré : ' + siteName(p.url)); ACT.card({ id: it.id });
+    change(it.id, { ...p, pt: Date.now() }, 'Lien enregistré : ' + siteName(p.url)); ACT.card({ id: it.id });
   },
-  linkno: () => { const it = get(over.id); change(it.id, { url: '', nx: '', lk: null }, 'Lien enlevé'); ACT.card({ id: it.id }); },
+  linkno: () => { const it = get(over.id); change(it.id, { url: '', nx: '', lk: null, pt: Date.now() }, 'Lien enlevé'); ACT.card({ id: it.id }); },
   nav: (d) => { conf.nav = d.k; store('conf', conf); paint(); },
   recheck1: () => {
     const n = net[over.id];
@@ -1506,7 +1532,7 @@ const ACT = {
     saveSpots(); ACT.sites(); toast(h + ' ajouté');
   },
   sitefav: (d) => { setFav(d.k, d.h); saveSpots(); paint(); },
-  sitedel: (d) => { last = { many: [], ...copySites() }; setSpot(d.h, { x: 1, to: '' }); dropTo(d.h); saveSpots(); paint(); toast(d.h + ' retiré', true); },
+  sitedel: (d) => { last = { many: [], ...copySites() }; setSpot(d.h, { x: 1, ask: 0 }); saveSpots(); paint(); toast(d.h + ' retiré', true); },
   siteswap: (d) => open('swap', { from: d.h, to: '', url: '', same: 0, txt: '', msg: '', back: 1 }),
   swappick: (d) => { Object.assign(over, { to: d.h, url: origin(d.h), same: brand(over.from) === brand(d.h) ? 1 : 0, msg: '' }); paint(); },
   swapgo: () => {
@@ -1521,8 +1547,12 @@ const ACT = {
     if (back) ACT.sites(); else shut();
     toast(text, true);
   },
-  moveok: (d) => { const x = spots[d.h]; if (x?.to) open('swap', { from: d.h, to: x.to, url: origin(x.to), same: x.sm, txt: '', msg: '' }); },
-  moveno: (d) => { const x = spots[d.h]; setSpot(d.h, { to: '', no: [...(x?.no || []), x?.to].filter(Boolean).slice(-10) }); saveSpots(); draw(); },
+  newsite: (d) => showSite(d.h),
+  newswap: (d) => {
+    const h = over.h, text = swap(d.h, h, origin(h), sameSite(d.h, h));
+    nextSite(); toast(text, true);
+  },
+  newkeep: () => { const h = over.h; setSpot(h, { ask: 0, from: '', sm: 0, mute: 1 }); saveSpots(); nextSite(); toast(h + ' ajouté à tes sites'); },
   // Le lien s'ouvre tout seul ; ici on copie seulement le titre
   seek: (d) => { try { navigator.clipboard.writeText(get(d.id).title).catch(() => {}); } catch (e) { /* copie bloquée */ } },
   settings: () => open('settings'),
@@ -2115,8 +2145,6 @@ const favOf = (type) => siteList(type)[0] || '';
 const origin = (h) => { if (spots[h]?.url) return spots[h].url; const it = linked(h)[0]; return it ? new URL(it.url).origin : 'https://' + h; };
 function saveSpots() { store('spots', spots); store('fav', fav); ver++; dirty = true; store('dirty', true); syncSoon(); }
 function setSpot(h, patch, at = Date.now()) { const old = spots[h]; spots[h] = { url: origin(h), k: [], ...old, ...patch, u: Math.max(at, (old?.u || 0) + 1) }; }
-// Une proposition vers un site qu'on vient de retirer n'a plus de sens
-function dropTo(to) { for (const h of Object.keys(spots)) if (spots[h].to === to) setSpot(h, { to: '' }); }
 function setFav(type, h) { fav[type] = { h, u: Math.max(Date.now(), (fav[type]?.u || 0) + 1) }; }
 // Tout ce qui vient du réseau est vérifié ; le plus récent gagne.
 function mergeSpots(s, f) {
@@ -2124,63 +2152,89 @@ function mergeSpots(s, f) {
   for (const [h, x] of Object.entries(s && typeof s === 'object' ? s : {})) {
     const u = num(x?.u, 9e15), url = safeUrl(x?.url);
     if (!HOST.test(h) || !(u > (spots[h]?.u || 0)) || siteName(url) !== h) continue;
-    spots[h] = { u, url: new URL(url).origin, k: Object.keys(TYPES).filter((t) => Array.isArray(x.k) && x.k.includes(t)), x: x.x ? 1 : 0, to: host(x.to), sm: x.sm ? 1 : 0, no: (Array.isArray(x.no) ? x.no : []).map(host).filter(Boolean).slice(-10) };
+    spots[h] = { u, url: new URL(url).origin, k: Object.keys(TYPES).filter((t) => Array.isArray(x.k) && x.k.includes(t)), x: x.x ? 1 : 0, ask: x.ask ? 1 : 0, from: host(x.from), sm: x.sm ? 1 : 0, mute: x.mute ? 1 : 0 };
   }
   for (const t of Object.keys(TYPES)) { const u = num(f?.[t]?.u, 9e15), h = host(f?.[t]?.h); if (h && u > (fav[t]?.u || 0)) fav[t] = { h, u }; }
   store('spots', spots); store('fav', fav);
 }
 // ----- Ce qu'Autoplay signale
-const shape = (u) => { try { return new URL(u).pathname.replace(/\d+/g, '#'); } catch (e) { return ''; } };
+const shape = (u) => { try { return new URL(u).pathname.replace(/\d+/g, '#').replace(/(^|[-_/])(vostfr|vost|vf|vo)(?![a-z])/gi, '$1#'); } catch (e) { return ''; } };
+// Même site déménagé : même nom, ou pages rangées pareil pour un même titre (numéros et langue à part).
+const movedTo = (was, now) => (brand(siteName(was)) === brand(siteName(now)) || shape(was) === shape(now) ? 1 : 0);
+// La question se pose sur le NOUVEAU site. Rien s'il est refusé, ou si tu reviens seulement à l'ancien.
 function propose(from, to, sm, at) {
-  const x = spots[from];
-  if (x?.no?.includes(to) || (x?.to === to && x.sm === sm)) return false;
-  setSpot(from, { to, sm }, at);
+  const x = spots[to];
+  if (x?.mute || spots[from]?.ask || (x?.ask && x.from === from && x.sm === sm)) return false;
+  setSpot(to, { ask: 1, from, sm }, at);
   return true;
 }
 // Le lien d'un titre vient de changer de site : on retient le nouveau, et on propose d'y passer pour les autres.
 function follow(it, was, at) {
   const a = siteName(was), b = siteName(it.url);
   if (!HOST.test(b) || a === b) return false;
-  const x = spots[b], url = new URL(it.url).origin, back = !!a && x?.to === a;
-  let did = back || !spotKinds(b).includes(it.type) || x.url !== url;
+  const url = new URL(it.url).origin;
+  let did = !spotKinds(b).includes(it.type) || spots[b].url !== url;
   // at = 0 : u avance à peine, ce n'est pas un choix de ta part
-  if (did) setSpot(b, { url, k: [...new Set([...spotKinds(b), it.type])], x: 0, ...(back ? { to: '' } : {}) }, 0);
-  if (a && linked(a).length && propose(a, b, shape(was) === shape(it.url) ? 1 : 0, at)) did = true;
+  if (did) setSpot(b, { url, k: [...new Set([...spotKinds(b), it.type])], x: 0 }, 0);
+  if (a && linked(a).length && propose(a, b, movedTo(was, it.url), at)) did = true;
   return did;
 }
-// « Utiliser ce site pour… » dans Autoplay : le plus ancien d'abord, jamais par-dessus un choix plus récent fait ici.
+// Le titre de ta liste qu'Autoplay désigne. Il confond parfois animé et série : on cherche dans les deux, le même type d'abord.
+// Le nom exact passe avant le nom sans saison.
+function titleFor(e, type) {
+  const all = [e.title, ...(Array.isArray(e.names) ? e.names : [])].filter((x) => typeof x === 'string' && norm(x)), exact = new Set(all.map(norm)), roots = new Set(all.map(root).filter((x) => x.length > 2));
+  const near = alive().filter((i) => (i.type === 'film') === (type === 'film')).sort((a, b) => (b.type === type) - (a.type === type));
+  return { exact, it: near.find((i) => known(i).some((x) => x && exact.has(norm(x)))) || near.find((i) => known(i).some((x) => exact.has(norm(noParen(x))))) || (type !== 'film' && near.find((i) => known(i).some((x) => x && roots.has(root(x))))) };
+}
+// Réponses à « Nouveau lien ? » dans Autoplay : { url, type, at, ask ou no, page, title, names }. Le plus ancien d'abord,
+// jamais par-dessus un choix plus récent fait ici.
 function chosen(l) {
   let did = false;
+  const before = new Map(); // état d'avant : deux types d'un même site envoyés à la même heure passent tous les deux
   for (const e of (Array.isArray(l) ? [...l] : []).sort((a, b) => num(a?.at, 9e15) - num(b?.at, 9e15))) {
     const url = siteUrl(e?.url), h = siteName(url), at = num(e?.at, 9e15), type = e?.type;
-    // « < » pour le site : un même envoi peut le choisir pour deux types à la même heure
-    if (!url || !Object.hasOwn(TYPES, type) || at <= (fav[type]?.u || 0) || at < (spots[h]?.u || 0)) continue;
-    const old = favOf(type);
-    spots[h] = { ...spots[h], url, k: [...new Set([...spotKinds(h), type])], x: 0, to: '', u: at };
-    fav[type] = { h, u: at };
-    if (old && old !== h && linked(old, type).length) propose(old, h, brand(old) === brand(h) ? 1 : 0, at);
+    if (!before.has(h)) before.set(h, spots[h]?.u || 0);
+    if (!url || !Object.hasOwn(TYPES, type) || at <= before.get(h)) continue;
     did = true;
+    if (e.no) { spots[h] = { url, k: [], ...spots[h], ask: 0, from: '', sm: 0, mute: 1, u: at }; continue; }
+    // L'ancien site : celui du lien actuel de ce titre (lu avant que les épisodes ne le remplacent)
+    const it = titleFor(e, type).it, page = safeUrl(e.page), a = siteName(it?.url), from = a && a !== h ? a : '';
+    spots[h] = { ...spots[h], url, k: [...new Set([...spotKinds(h), it?.type || type])], x: 0, ask: 1, from, sm: from ? movedTo(it.url, page || url) : 0, mute: 0, u: at };
+    // Aucun site à remplacer : pas de question en attente
+    if (!rivals(h).length) spots[h].ask = 0;
   }
   return did;
 }
-// ----- Remplacer un site
-// Même site déménagé : tous ses types. Autre site : seulement ceux qu'il propose (un site tout neuf reprend ceux de l'ancien).
-function movedKinds(from, to, same) {
-  const k = kindsOf(from), there = kindsOf(to);
-  return same || !there.length ? k : k.filter((t) => there.includes(t));
+// ----- Nouveau lien : remplacer un site, ou l'ajouter
+// Les sites que h pourrait remplacer : au moins un type en commun. L'ancien probable d'abord, puis la même marque, puis le plus de titres.
+function rivals(h) {
+  const from = spots[h]?.from, b = brand(h);
+  return [...new Set(kindsOf(h).flatMap(siteList))].filter((a) => a !== h).sort((x, y) => (y === from) - (x === from) || (brand(y) === b) - (brand(x) === b) || linked(y).length - linked(x).length);
 }
-function moving(from, to, same) { const k = movedKinds(from, to, same); return linked(from).filter((it) => k.includes(it.type)); }
+const sameSite = (a, h) => (spots[h]?.from === a ? spots[h].sm : brand(a) === brand(h) ? 1 : 0);
+const asked = new Set(); // questions déjà montrées depuis l'ouverture de l'appli
+function pending() {
+  return Object.entries(spots).filter(([h, x]) => x.ask && !x.x && !asked.has(h) && !asked.has(h + '@' + x.u) && rivals(h).length).sort((a, b) => b[1].u - a[1].u)[0]?.[0] || '';
+}
+function showSite(h) { asked.add(h + '@' + spots[h]?.u); open('newsite', { h }); }
+// La fenêtre s'ouvre toute seule, mais jamais par-dessus une autre ni pendant que tu écris.
+function askSite() {
+  if (over || document.visibilityState !== 'visible' || document.activeElement?.matches('input,textarea')) return;
+  const h = pending();
+  if (h) showSite(h);
+}
+// Après une réponse : la question suivante prend la place (fermer puis rouvrir se ferait refermer par le « retour »).
+function nextSite() { const h = pending(); if (h) showSite(h); else shut(); }
+// ----- Remplacer un site : tous ses titres passent sur le nouveau, l'ancien disparaît
 const copySites = () => JSON.parse(JSON.stringify({ spots, fav: Object.fromEntries(Object.keys(TYPES).map((t) => [t, { h: fav[t]?.h || favOf(t), u: fav[t]?.u }])) }));
 function swap(from, to, url, same) {
-  const kinds = movedKinds(from, to, same), list = moving(from, to, same), favs = kinds.filter((t) => favOf(t) === from);
+  const list = linked(from), kinds = kindsOf(from), favs = kinds.filter((t) => favOf(t) === from);
   const was = copySites(), before = list.map((it) => ({ id: it.id, before: { ...it } })), old = origin(from), base = new URL(url).origin;
   const k = [...new Set([...kindsOf(to), ...kinds])];
   const at = (u) => { const a = new URL(u); return base + a.pathname + a.search + a.hash; };
-  for (const it of list) Object.assign(it, same ? { url: at(it.url), ...(siteName(it.nx) === from ? { nx: at(it.nx) } : {}) } : { url: base + '/', nx: '', lk: null }, { u: Date.now() });
-  setSpot(to, { url: base, k, x: 0, to: '', no: [] });
-  const gone = !linked(from).length;
-  setSpot(from, { url: old, to: '', ...(gone ? { x: 1 } : {}) });
-  if (gone) dropTo(from);
+  for (const it of list) Object.assign(it, same ? { url: at(it.url), ...(siteName(it.nx) === from ? { nx: at(it.nx) } : {}) } : { url: base + '/', nx: '', lk: null }, { pt: Date.now(), u: Date.now() });
+  setSpot(to, { url: base, k, x: 0, ask: 0, from: '', sm: 0, mute: 0 });
+  setSpot(from, { url: old, x: 1, ask: 0, from: '', sm: 0 });
   for (const t of favs) setFav(t, to);
   last = { many: before, ...was };
   store('spots', spots); store('fav', fav); touched();
@@ -2189,16 +2243,12 @@ function swap(from, to, url, same) {
 // Annulation : des u neufs pour gagner aussi sur l'autre appareil.
 function unswap(s, f) {
   const next = (u) => Math.max(Date.now(), u + 1);
-  for (const [h, r] of Object.entries(spots)) if (r.u !== s[h]?.u) spots[h] = s[h] ? { ...s[h], u: next(r.u) } : { ...r, x: 1, to: '', u: next(r.u) };
+  for (const [h, r] of Object.entries(spots)) if (r.u !== s[h]?.u) {
+    spots[h] = s[h] ? { ...s[h], u: next(r.u) } : { ...r, x: 1, ask: 0, u: next(r.u) };
+    if (s[h]?.ask) asked.add(h); // la question revient dans « Mes sites », sans se rouvrir toute seule
+  }
   for (const [t, r] of Object.entries(fav)) if (r.u !== f[t]?.u && f[t]?.h) fav[t] = { h: f[t].h, u: next(r.u) };
   store('spots', spots); store('fav', fav);
-}
-// Bandeau : un changement de site repéré avec Autoplay (le plus récent seulement).
-function banner() {
-  const found = Object.entries(spots).filter(([h, x]) => x.to && x.to !== h && moving(h, x.to, x.sm).length).sort((a, b) => b[1].u - a[1].u)[0];
-  if (!found) return '';
-  const [from, x] = found, n = moving(from, x.to, x.sm).length;
-  return `<div class="move" role="status"><p>Tu es passé sur <b>${esc(x.to)}</b>. ${n > 1 ? n + ' autres titres sont' : '1 autre titre est'} encore sur <b>${esc(from)}</b>.</p><div><button class="wide" data-a="moveok" data-h="${esc(from)}">Passer sur ${esc(x.to)}</button><button class="wide dim" data-a="moveno" data-h="${esc(from)}">Non merci</button></div></div>`;
 }
 // ----- Réponse des sites : gardée en mémoire seulement
 const health = {}, PING = { wait: ['#b5b1b9', 'Vérification…'], ok: ['#93ead6', 'Répond'], down: ['#ff9a9a', 'Ne répond pas'], off: ['#b5b1b9', 'Pas d’internet'] };
@@ -2220,10 +2270,10 @@ async function ping(h, again) {
 }
 function pingAll(again) { for (const h of new Set(Object.keys(TYPES).flatMap(siteList))) ping(h, again); }
 function siteRow(h, type, best) {
-  const s = pingOf(h), [c, t] = PING[s], d = `data-h="${esc(h)}"`;
+  const s = pingOf(h), [c, t] = PING[s], d = `data-h="${esc(h)}"`, ask = spots[h]?.ask && rivals(h).length;
   return `<div class="site"><span class="site-b" aria-hidden="true" style="background:${WCOL[hash(h) % WCOL.length]}">${esc(h[0].toUpperCase())}</span>
     <div><b>${esc(h)}</b><small>${many(linked(h, type).length, 'titre')}<span class="site-st" data-st="${esc(h)}" style="color:${c}">${t}</span></small></div>
-    <div class="site-a">${h === best ? '<span>★ Préféré</span>' : `<button data-a="sitefav" data-k="${type}" ${d}>Préférer</button>`}<button data-a="siteswap" ${d}${s === 'down' ? ' class="hot"' : ''}>Remplacer</button>${linked(h).length ? '' : `<button data-a="sitedel" ${d}>Retirer</button>`}</div></div>`;
+    <div class="site-a">${ask ? `<button class="hot" data-a="newsite" ${d}>Choisir</button>` : ''}${h === best ? '<span>★ Préféré</span>' : `<button data-a="sitefav" data-k="${type}" ${d}>Préférer</button>`}<button data-a="siteswap" ${d}${s === 'down' ? ' class="hot"' : ''}>Remplacer</button>${linked(h).length ? '' : `<button data-a="sitedel" ${d}>Retirer</button>`}</div></div>`;
 }
 // Fiche détaillée : suggestions de CE titre
 const sugBusy = new Set(), sugTry = {};
@@ -2496,11 +2546,16 @@ const num = (x, max) => Math.min(max, Math.max(0, Math.floor(+x) || 0));
 function clean(x) {
   if (!x || typeof x.title !== 'string' || !TYPES[x.type]) return null;
   const g = (Array.isArray(x.g) ? x.g : []).filter((k) => CAT[k]);
-  return { id: String(x.id || slug(x.type, x.title)), type: x.type, title: x.title.slice(0, 200), find: String(x.find || ''), aid: num(x.aid, 1e9), g: g.length ? g : ['Z'], gl: x.gl ? 1 : 0, s: num(x.s, 99), rv: x.rv ? 1 : 0, src: ['a', 't', 'm', 'w'].includes(x.src) ? x.src : '', ep: num(x.ep, 99999), tot: num(x.tot, 99999), pl: ['cours', 'voir', 'vus'].includes(x.pl) ? x.pl : '', vn: num(x.vn, 99), vb: ['t', 'm'].includes(x.vb) ? x.vb : '', memo: String(x.memo || '').slice(0, 2000), ...(x.an === 0 || x.an === 1 ? { an: x.an } : {}), url: safeUrl(x.url), nx: safeUrl(x.nx), ...(x.lk ? { lk: { s: num(x.lk.s, 99), e: num(x.lk.e, 99999), as: num(x.lk.as, 99), ae: num(x.lk.ae, 99999), ...(x.lk.n ? { n: 1 } : {}) } } : {}), t: num(x.t, 9e15), u: num(x.u, 9e15), ...(x.x ? { x: 1 } : {}) };
+  return { id: String(x.id || slug(x.type, x.title)), type: x.type, title: x.title.slice(0, 200), find: String(x.find || ''), aid: num(x.aid, 1e9), g: g.length ? g : ['Z'], gl: x.gl ? 1 : 0, s: num(x.s, 99), rv: x.rv ? 1 : 0, src: ['a', 't', 'm', 'w'].includes(x.src) ? x.src : '', ep: num(x.ep, 99999), tot: num(x.tot, 99999), pl: ['cours', 'voir', 'vus'].includes(x.pl) ? x.pl : '', vn: num(x.vn, 99), vb: ['t', 'm'].includes(x.vb) ? x.vb : '', memo: String(x.memo || '').slice(0, 2000), ...(x.an === 0 || x.an === 1 ? { an: x.an } : {}), url: safeUrl(x.url), nx: safeUrl(x.nx), ...(x.lk ? { lk: { s: num(x.lk.s, 99), e: num(x.lk.e, 99999), as: num(x.lk.as, 99), ae: num(x.lk.ae, 99999), ...(x.lk.n ? { n: 1 } : {}) } } : {}), t: num(x.t, 9e15), ...(x.pt ? { pt: num(x.pt, 9e15) } : {}), u: num(x.u, 9e15), ...(x.x ? { x: 1 } : {}) };
 }
 function merge(remote) {
   const by = new Map(items.map((x) => [x.id, x]));
-  for (const r of remote.map(clean).filter(Boolean)) { const l = by.get(r.id); if (!l || r.u > l.u) by.set(r.id, r); }
+  for (const r of remote.map(clean).filter(Boolean)) {
+    const l = by.get(r.id);
+    if (l && r.u <= l.u) continue;
+    if (l && l.type !== r.type) delete net[r.id]; // devenu un film ailleurs : les infos d'internet sont à relire
+    by.set(r.id, r);
+  }
   items = [...by.values()];
 }
 // Numéro compté depuis le tout début (S1 E30) → saison et épisode, d'après les saisons connues.
@@ -2510,26 +2565,52 @@ function split(it, ep) {
   while (k < se.length - 1 && se[k].ep && e > se[k].ep) e -= se[k++].ep;
   return se[k]?.ep && e <= se[k].ep ? [k + 1, e] : null;
 }
-// Ce qu'Autoplay a vu : { updatedAt, items: [{ title, names, type, s, ep, url, next, at }], sites: [{ url, type, at }] }
+// Ce qu'Autoplay dit d'une page, rapporté à ta numérotation : { s, ep, link: ce qu'on garde de l'adresse }
+function readPage(it, e) {
+  let s = num(e.s, 99), ep = num(e.ep, 99999);
+  // Site sans numéro de saison dans l'adresse : Autoplay dit « saison 1 ». Si c'est l'épisode juste après le tien, c'est bien ta saison.
+  if (s === 1 && it.s > 1 && ep === it.ep + 1 && !SEASON_IN.test(e.url || '')) s = it.s;
+  if (it.type !== 'film' && it.s > 0) { const t = net[it.id]?.se?.[(s || it.s) - 1]?.ep, c = t && s < 2 && ep > t && split(it, ep); if (c) [s, ep] = c; }
+  return { s, ep, link: { url: noParams(safeUrl(e.url)), nx: noParams(safeUrl(e.next)), lk: { s: num(e.s, 99), e: num(e.ep, 99999), as: it.s && s ? s : it.s, ae: ep, ...(e.list ? { n: 1 } : {}) } } };
+}
+// Film que ta liste range en série ou en animé sous un autre nom : la même adresse le désigne (jamais une page d'accueil).
+const sameUrl = (url) => (siteName(url) && !homeOnly(url) ? alive().find((i) => i.url && noParams(i.url) === url) : null);
+const FILM_PATH = /\/(films?|movies?)(\/|$)/i;
+// Rangé à tort : devient un film, et les infos d'internet (affiche, saisons, suggestions) sont relues.
+function toFilm(it) {
+  const anime = it.type === 'anime';
+  Object.assign(it, { type: 'film', s: 0, ep: 0, tot: 0, pl: '', vn: 0, vb: '', aid: 0, src: anime ? 'a' : 't', ...(anime ? { an: 1 } : {}) });
+  delete net[it.id]; delete sug[it.id];
+  store('net', net); store('sug', sug);
+}
+// Ce qu'Autoplay a vu : { updatedAt, items: [{ title, names, type, s, ep, url, next, at }], pages: [pareil, ouvert mais pas vu], sites: [voir chosen] }
 function absorb(file) {
   let n = 0, moved = chosen(file.sites);
-  for (const e of Array.isArray(file.items) ? file.items : []) {
-    if (!e || typeof e.title !== 'string' || !e.title.trim()) continue;
-    const at = num(e.at, 9e15), type = TYPES[e.type] ? e.type : 'anime';
-    let s = num(e.s, 99), ep = num(e.ep, 99999);
-    // Autoplay confond parfois animé et série : on cherche dans les deux, le même type d'abord. Le nom exact passe avant le nom sans saison.
-    const all = [e.title, ...(Array.isArray(e.names) ? e.names : [])].filter((x) => typeof x === 'string' && norm(x)), exact = new Set(all.map(norm)), roots = new Set(all.map(root).filter((x) => x.length > 2));
-    const near = alive().filter((i) => (i.type === 'film') === (type === 'film')).sort((a, b) => (b.type === type) - (a.type === type));
-    let it = near.find((i) => known(i).some((x) => x && exact.has(norm(x)))) || (type !== 'film' && near.find((i) => known(i).some((x) => x && roots.has(root(x)))));
+  const valid = (l) => (Array.isArray(l) ? l : []).filter((e) => e && typeof e.title === 'string' && e.title.trim());
+  for (const e of valid(file.items)) {
+    const at = num(e.at, 9e15), type = TYPES[e.type] ? e.type : 'anime', url = noParams(safeUrl(e.url));
+    let { it, exact } = titleFor(e, type);
+    if (!it && type === 'film') it = sameUrl(url);
     if (it && at <= (it.t || 0)) continue;
-    if (!it) { if (items.some((i) => i.x && exact.has(norm(i.title)) && i.u > at)) continue; it = addItem(type, e.title.trim()); it.s = s; }
-    // Site sans numéro de saison dans l'adresse : Autoplay dit « saison 1 ». Si c'est l'épisode juste après le tien, c'est bien ta saison.
-    if (s === 1 && it.s > 1 && ep === it.ep + 1 && !SEASON_IN.test(e.url || '')) s = it.s;
-    if (type !== 'film' && it.s > 0) { const t = net[it.id]?.se?.[(s || it.s) - 1]?.ep, c = t && s < 2 && ep > t && split(it, ep); if (c) [s, ep] = c; }
-    if (type === 'film') it.ep = 1;
+    if (!it) { if (items.some((i) => i.x && exact.has(norm(i.title)) && i.u > at)) continue; it = addItem(type, e.title.trim()); it.s = num(e.s, 99); }
+    else if (type === 'film' && it.type !== 'film' && FILM_PATH.test(new URL(url).pathname)) toFilm(it);
+    const { s, ep, link } = readPage(it, e);
+    if (it.type === 'film') it.ep = 1;
     else if (it.s === 0 ? ep > it.ep : s > it.s || (s === it.s && ep > it.ep) || (!s && ep > it.ep)) { if (it.s && s) { if (s !== it.s) it.tot = 0; it.s = s; } it.ep = ep; it.pl = ''; }
     const was = it.url || '';
-    Object.assign(it, { t: at, url: safeUrl(e.url), nx: safeUrl(e.next), lk: { s: num(e.s, 99), e: num(e.ep, 99999), as: it.s && s ? s : it.s, ae: ep, ...(e.list ? { n: 1 } : {}) }, u: Math.max(at, it.u + 1) });
+    // Le lien ne recule pas : une page plus récente, ou un lien collé depuis, reste.
+    Object.assign(it, at >= (it.pt || 0) ? { ...link, pt: at } : {}, { t: at, u: Math.max(at, it.u + 1) });
+    if (follow(it, was, at)) moved = true;
+    n++;
+  }
+  // Pages ouvertes mais pas vues : seulement le lien. Jamais la saison, l'épisode, le rangement ni la date.
+  for (const e of valid(file.pages)) {
+    const at = num(e.at, 9e15), type = TYPES[e.type] ? e.type : 'anime', url = noParams(safeUrl(e.url));
+    let { it } = titleFor(e, type);
+    if (!it && type === 'film') it = sameUrl(url);
+    if (!it || !siteName(url) || at <= Math.max(it.t || 0, it.pt || 0)) continue;
+    const was = it.url || '';
+    Object.assign(it, readPage(it, e).link, { pt: at, u: Math.max(at, it.u + 1) });
     if (follow(it, was, at)) moved = true;
     n++;
   }
@@ -2554,7 +2635,10 @@ async function sync(loud) {
       const there = new Map((Array.isArray(mine?.items) ? mine.items : []).map((x) => [x?.id, x?.u || 0])), seen = mine?.devs?.[me] || 0;
       if (!mine && f[FILE]) throw new Error('Le fichier partagé est abîmé. Rien n’a été écrasé.');
       if (mine) { mergeNope(mine.nope); mergeSpots(mine.spots, mine.fav); merge(Array.isArray(mine.items) ? mine.items : []); for (const k of ['pc', 'tel']) devs[k] = Math.max(devs[k] || 0, num(mine.devs?.[k], 9e15)); }
-      for (const [n, k] of [['pc.json', 'pc'], ['telephone.json', 'tel']]) { const x = read(n); if (x) { absorb(x); devs[k] = Math.max(devs[k] || 0, num(x.updatedAt, 9e15)); } }
+      const auto = [['pc', read('pc.json')], ['tel', read('telephone.json')]].filter(([, x]) => x);
+      // Les réponses des deux appareils d'abord : aucun épisode ne passe avant un « non »
+      if (chosen(auto.flatMap(([, x]) => x.sites || []))) saveSpots();
+      for (const [k, x] of auto) { absorb(x); devs[k] = Math.max(devs[k] || 0, num(x.updatedAt, 9e15)); }
       // Rien de nouveau ici et appareil déjà signalé depuis moins de 6 h : on ne réécrit pas le fichier.
       write = loud || Date.now() - seen > 216e5 || items.some((x) => !there.has(x.id) || x.u > there.get(x.id)) || Object.entries(nope).some(([k, x]) => x.u > (mine?.nope?.[k]?.u || 0)) || Object.entries(spots).some(([h, x]) => x.u > (mine?.spots?.[h]?.u || 0)) || Object.entries(fav).some(([k, x]) => x.u > (mine?.fav?.[k]?.u || 0));
       if (write) { devs[me] = Date.now(); await github('gists/' + conf.gist, 'PATCH', body()); }
@@ -2563,6 +2647,7 @@ async function sync(loud) {
   } catch (e) { gh.err = e instanceof TypeError ? 'Pas d’accès à GitHub pour l’instant. Tes changements sont gardés ici.' : e.message; }
   gh.busy = false;
   refresh();
+  askSite();
   if (gh.again) { gh.again = false; syncSoon(); }
 }
 function syncSoon() { clearTimeout(gh.timer); if (conf.token) gh.timer = setTimeout(sync, 2500); }
