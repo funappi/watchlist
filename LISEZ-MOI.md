@@ -19,32 +19,14 @@ Dans l'appli : bouton en haut à droite, puis « Relier mes appareils ». Colle 
 La clé reste dans le navigateur. Ne l'écris jamais dans ces fichiers.
 
 ## Relier l'extension Autoplay
-Autoplay 2.29.34 (PC) ou 2.31.31 (téléphone), ou plus récent : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
-Chaque épisode vu à 90 % est noté dans le Gist. L'appli le lit et avance toute seule. L'adresse de la page est retenue dès que la vidéo démarre.
-
-« Regarder l'épisode » donne à Autoplay le titre, la saison et l'épisode. Il les choisit sur la page, ou avance et recule un par un (40 au plus). Sans lien, il cherche le titre sur ton site préféré.
-
-## Mes sites
-Réglages, puis « Mes sites » : tes sites pour les animés, les séries et les films, avec un préféré pour chaque type.
-Tu lances une vidéo sur un site que l'appli ne connaît pas : Autoplay affiche « Nouveau lien ? » sur la vidéo.
-- Accepter : l'appli demande ensuite s'il remplace un ancien site (tous ses titres suivent) ou s'il s'ajoute en plus.
-- Refuser : la question ne revient plus pour ce site.
-- Pas de réponse : l'appli la pose quand l'épisode est noté.
-
-À la main : « Remplacer » dans « Mes sites », ou « envoyer ce site pour » dans la fenêtre d'Autoplay.
-Les adresses restent dans ton navigateur et ton Gist, jamais dans ces fichiers.
+Autoplay 2.29.30 (PC) ou 2.31.27 (téléphone) : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
+Chaque épisode vu à 90 % est noté dans le Gist. L'appli le lit et avance toute seule.
 
 ## Ce que l'extension Autoplay écrit dans le Gist
 Fichier `pc.json` (Chrome) ou `telephone.json` (Firefox) :
 
     { "updatedAt": 1798000000000,
       "items": [ { "title": "Dr. Stone", "type": "anime", "s": 4, "ep": 9,
-                   "url": "https://…/9", "next": "https://…/10", "at": 1798000000000 } ],
-      "sites": [ { "url": "https://…", "type": "anime", "at": 1798000000000, "ask": 1,
-                   "page": "https://…/9", "title": "Dr. Stone", "names": [ "Dr. Stone" ] } ],
-      "pages": [ comme items : page ouverte, pas encore vue ] }
+                   "url": "https://…/9", "next": "https://…/10", "at": 1798000000000 } ] }
 
-Dans `sites`, `ask` = accepté sur la vidéo, `no` = refusé (à la place de `ask`, `page`, `title` et `names`).
 `type` : anime, serie ou film. Les dates sont en millisecondes.
-
-Paramètres ajoutés aux adresses ouvertes depuis l'appli, retirés par Autoplay : `ap-t` (noms), `ap-k` (type), `ap-s` (saison), `ap-ep` (épisode), `ap-find=1` (page à chercher).
