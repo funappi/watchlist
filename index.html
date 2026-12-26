@@ -906,7 +906,7 @@ function place(it) {
 }
 const waiting = (it) => it.type !== 'film' && it.ep === 0 && it.s > 1 && !!net[it.id]?.se && net[it.id].se.length < it.s && !!(net[it.id].air || net[it.id].nx);
 // ---------- Lien « épisode suivant » ----------
-// it.url : dernière page vue sur ton site (Autoplay, ou collée à la main). it.nx : adresse du suivant donnée par Autoplay.
+// it.url : dernière page ouverte sur ton site (Autoplay, ou collée à la main), it.pt : depuis quand. it.nx : adresse du suivant donnée par Autoplay.
 // it.lk = { s, e : numéros du site sur cette page ; as, ae : où tu en étais ici ; n : 1 si le numéro n'est pas dans l'adresse (liste déroulante) }.
 const siteName = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 // Dernier nombre du chemin qui n'est ni une saison ni une année
@@ -930,7 +930,16 @@ function jump(url, l, s, e) {
   }
   return { href: u.href, sure: false };
 }
-// { href, site, s, ep, sure } ou null s'il n'y a pas de lien ou plus rien à voir
+// Épisode absent de l'adresse : on le demande en plus (« ?season=5&episode=11 »), beaucoup de sites le suivent. wl=1 : Autoplay sait que ça vient d'ici.
+function askSite(r, s, e) {
+  const u = new URL(r.href), q = u.searchParams;
+  if (r.sure || !(s > 0 && e > 0)) return r;
+  // Un autre épisode est déjà écrit dans l'adresse : on ne la contredit pas.
+  if (!q.has('season') && (['ep', 'episode', 'e'].some((k) => q.has(k)) || /(pisode|(^|[^a-z])ep?)[-_]?\d/i.test(u.pathname))) return r;
+  q.set('season', s); q.set('episode', e); q.set('wl', 1);
+  return { href: u.href, sure: 2 };
+}
+// { href, site, s, ep, sure } ou null s'il n'y a pas de lien ou plus rien à voir. sure : 2 = épisode demandé au site, sans certitude
 function nextLink(it) {
   const url = safeUrl(it.url), site = siteName(url);
   if (!site || place(it) === 'vus') return null;
@@ -942,8 +951,8 @@ function nextLink(it) {
   let r;
   const nx = safeUrl(it.nx), real = (nx.match(/\d+/g) || []).some((x) => +x === l.e + 1); // parfois Autoplay augmente un nombre du titre
   if (real && same && l.ae === it.ep && (!done || whole)) r = { href: nx, sure: true };
-  else if (same && (!done || whole)) r = jump(url, l, l.s, l.e + it.ep - l.ae + 1);
-  else r = jump(url, l, s, ep);
+  else if (same && (!done || whole)) { const e = l.e + it.ep - l.ae + 1; r = askSite(jump(url, l, l.s, e), whole || !it.s ? l.s : it.s, e); }
+  else r = askSite(jump(url, l, s, ep), s, ep);
   return { href: phoneLink(r.href), site, s, ep, sure: r.sure };
 }
 // Téléphone Android : ouvre Firefox Nightly (là où est Autoplay). Ailleurs, ou déjà dans Firefox : lien normal.
@@ -1206,10 +1215,11 @@ const VIEWS = {
       ${st ? `<div class="state"><p><span class="dot" style="background:${STATE[st.k][0]}"></span>${esc(st.text)}</p><small>Vérifié ${stamp(n.ck)}</small></div>` : ''}
       ${it.find === '-' ? '' : `<button class="again1" data-a="recheck1">${n?.re ? 'Vérification en cours…' : 'Revérifier ce titre'}</button>`}
       ${seasons(it)}${releases(it, st)}${more(it, st)}
-      ${go ? goLink(go, `<span>${goText(it, go)}<small style="display:block;font-size:13px;font-weight:700;opacity:.75">${esc(go.site)}${go.sure ? '' : ' · ' + (go.s ? 'saison ' + go.s + ', ' : '') + 'épisode ' + go.ep + ' à choisir'}</small></span>`, 'wide', 'style="display:grid;place-items:center;text-decoration:none"') : ''}
+      ${go ? goLink(go, `<span>${goText(it, go)}<small style="display:block;font-size:13px;font-weight:700;opacity:.75">${esc(go.site)}${go.sure === true ? '' : ' · ' + (go.s ? 'saison ' + go.s + ', ' : '') + 'épisode ' + go.ep + ' à choisir' + (go.sure ? ' si besoin' : '')}</small></span>`, 'wide', 'style="display:grid;place-items:center;text-decoration:none"') : ''}
       ${pl === 'vus' ? '' : `<button class="again1" data-a="link">${it.url ? 'Changer le lien du site' : 'Ajouter le lien du site pour l’ouvrir d’ici'}</button>`}
       <button class="wide light" data-a="${film ? 'film' : 'pad'}" data-id="${esc(it.id)}">${film ? (it.ep ? 'Remettre à voir' : 'Marquer comme vu') : 'Changer saison ou épisode'}</button>
       ${it.type === 'anime' ? '' : `<div><p class="lab" style="color:${fg}">Type</p><div class="pair" role="group" aria-label="Type">${[[1, 'Animation'], [0, 'Classique']].map(([k, l]) => `<button data-a="an" data-k="${k}" aria-pressed="${isAnim(it) === !!k}">${l}</button>`).join('')}</div></div>`}
+      ${it.find === '-' ? '' : `<div><p class="lab" style="color:${fg}">C’est…</p><div class="three" role="group" aria-label="Animé, série ou film">${[['anime', 'Un animé'], ['serie', 'Une série'], ['film', 'Un film']].map(([k, l]) => `<button data-a="retype" data-k="${k}" aria-pressed="${it.type === k}">${l}</button>`).join('')}</div></div>`}
       ${film ? '' : `<div class="three" role="group" aria-label="Ranger dans">${PLACES.map(([k, l]) => `<button data-a="put" data-k="${k}" aria-pressed="${pl === k}">${l}</button>`).join('')}</div>`}
       <div>${o.all ? `<p class="lab" style="color:${fg}">Touche pour ajouter ou enlever une catégorie.</p>` : ''}<div class="chips">${(o.all ? Object.keys(CAT).filter((k) => k !== 'Z') : it.g).map((k) => { const on = o.all ? it.g.includes(k) : it.g[0] === k; const q = CAT[k] || CAT.Z; return `<button data-a="${o.all ? 'gtog' : 'gmain'}" data-k="${k}" aria-pressed="${on}" style="border-color:${q[2]};background:${on ? q[2] : 'transparent'};color:${on ? '#17131a' : q[2]}">${glyph(k, on ? q[2] : q[1])}${q[0]}</button>`; }).join('')}<button data-a="gall" style="border-color:#fbf8f466">${o.all ? 'OK' : 'Modifier'}</button></div></div>
       <label><span class="lab" style="display:block;color:${fg}">Ta note</span><textarea class="field" id="memo" rows="2" placeholder="Films, OAV, scans…">${esc(it.memo)}</textarea></label>
@@ -1241,7 +1251,7 @@ const VIEWS = {
   link(o) {
     const it = get(o.id), ex = it.url ? siteName(it.url) : '';
     return sheet('Lien du site', `<h2>Lien du site</h2>
-      <p class="note">Avec Autoplay, le lien se met tout seul dès que tu finis un épisode, et il suit le dernier site utilisé. Sinon, colle ici l’adresse de la page de « ${esc(it.title)} » (la page de l’épisode si possible).</p>
+      <p class="note">Avec Autoplay, le lien se met tout seul dès que tu lances un épisode, et il suit le dernier site utilisé. Sinon, colle ici l’adresse de la page de « ${esc(it.title)} » (la page de l’épisode si possible).</p>
       ${ex ? `<p class="note">Lien actuel : ${esc(ex)}</p>` : ''}
       <input class="field" id="slink" type="url" inputmode="url" aria-label="Adresse de la page" placeholder="https://…" autocomplete="off">
       ${o.msg ? `<p class="note warn" role="status">${esc(o.msg)}</p>` : ''}
@@ -1286,7 +1296,7 @@ const VIEWS = {
     const room = n > 9 ? 10 : n > 7 ? 14 : 18, size = n > 9 ? 11.5 : 13, r = n > 9 ? 18 : 23;
     const cut = (x) => (x.length > room ? x.slice(0, room - 1).trim() + '…' : x);
     const list = o.pool.map(get).filter(Boolean);
-    const film = w?.type === 'film', go = w && !film && nextLink(w);
+    const film = w?.type === 'film', go = w && nextLink(w);
     const info = !w ? '' : film ? (w.ep ? 'Déjà vu' : 'Film à voir') : w.ep > 0 ? (left(w) !== null ? left(w) + ' épisode' + (left(w) > 1 ? 's restants' : ' restant') : (w.s ? 'S' + w.s + ', ' : '') + 'épisode ' + w.ep) : 'Pas encore commencé';
     return `<div class="wheel" role="dialog" aria-modal="true" aria-label="La roue"><div>
       <div class="top" style="padding:0"><h2>Je regarde quoi ?</h2><button class="x" data-a="shut" aria-label="Fermer la roue">${icon('M4 4l12 12M16 4 4 16', 18)}</button></div>
@@ -1391,6 +1401,21 @@ function addItem(type, title, x) {
   touched();
   return it;
 }
+// Range un titre dans un autre type (animé, série, film) : progression, lien et note suivent, l'ancienne fiche est retirée.
+// fixed : type certain, l'appli ne le changera plus toute seule. quiet : pendant une synchronisation, sans toucher à « Annuler ».
+function retype(it, type, fixed, quiet) {
+  const id = slug(type, it.title), film = type === 'film', now = Date.now(), old = items.find((i) => i.id === id), kept = old && !old.x ? old : null;
+  const { lk, an, ...base } = it, before = { ...it, tf: 1 }, seen = it.ep > 0 || it.pl === 'vus', newer = (it.pt || 0) > (kept?.pt || 0);
+  const next = kept
+    ? { ...kept, ...(newer ? { url: it.url, nx: film ? '' : it.nx, pt: it.pt, ...(film || !lk ? {} : { lk }) } : {}), ...(film && seen ? { ep: 1 } : {}), memo: kept.memo || it.memo, t: Math.max(kept.t || 0, it.t || 0) }
+    : { ...base, id, type, find: '', aid: 0, src: film ? 't' : '', tot: 0, vn: 0, vb: '', ...(film || it.type === 'film' ? { s: film ? 0 : 1, ep: seen ? 1 : 0, pl: '', nx: '' } : lk ? { lk } : {}) };
+  Object.assign(next, { u: now, ...(fixed ? { tf: 1 } : {}) });
+  items = items.filter((i) => i.id !== id && i.id !== it.id).concat({ ...it, x: 1, u: now }, next);
+  if (!quiet) last = { many: [{ id: it.id, before }, { id, before: kept ? { ...kept } : null }] };
+  if (over?.id === it.id) over.id = id;
+  touched();
+  return next;
+}
 // Range des titres d'un coup, avec un seul « Annuler ». l : [{ type, title, x (résultat trouvé), seen }]
 function addMany(l, text) {
   const done = [];
@@ -1411,6 +1436,14 @@ const ACT = {
   view: (d) => { ui.view[ui.page] = d.k; draw(); },
   sugt: (d) => { ui.sugt = d.k; draw(); scrollTo(0, 0); },
   kind2: (d) => { ui.kind = { ...ui.kind, [ui.page]: d.k }; draw(); },
+  retype: (d) => {
+    const it = get(over.id);
+    if (!TYPES[d.k] || d.k === it.type) return;
+    keepMemo();
+    retype(it, d.k, true);
+    toast(it.title + ' est maintenant dans ' + TYPES[d.k], true);
+    paint(); draw(); check();
+  },
   an: (d) => { const it = get(over.id); change(it.id, { an: +d.k }); paint(); draw(); },
   sync: () => open('sync'),
   syncnow: () => { sync(true); paint(); },
@@ -1420,9 +1453,9 @@ const ACT = {
   linkok: () => {
     const it = get(over.id), p = readLink(it, $('#slink').value.trim());
     if (!p) { over.msg = 'Cette adresse n’est pas valable.'; paint(); return; }
-    change(it.id, p, 'Lien enregistré : ' + siteName(p.url)); ACT.card({ id: it.id });
+    change(it.id, { ...p, pt: Date.now() }, 'Lien enregistré : ' + siteName(p.url)); ACT.card({ id: it.id });
   },
-  linkno: () => { const it = get(over.id); change(it.id, { url: '', nx: '', lk: null }, 'Lien enlevé'); ACT.card({ id: it.id }); },
+  linkno: () => { const it = get(over.id); change(it.id, { url: '', nx: '', lk: null, pt: Date.now() }, 'Lien enlevé'); ACT.card({ id: it.id }); },
   nav: (d) => { conf.nav = d.k; store('conf', conf); paint(); },
   recheck1: () => {
     const n = net[over.id];
@@ -1524,7 +1557,7 @@ const ACT = {
   wheel: () => open('wheel', { mode: 'tout', rot: 0, win: '', ...pool('tout') }),
   mode: (d) => { if (!over.spin) { Object.assign(over, { mode: d.k, rot: 0, win: '' }, pool(d.k)); paint(); } },
   spin,
-  watch: () => { const it = get(over.win); change(it.id, { t: Date.now(), ...(place(it) === 'voir' && !it.rv && it.type !== 'film' ? { pl: 'cours' } : {}) }, it.title + ' est dans « Je regarde »'); ui.page = 'moment'; setTimeout(() => { shut(); scrollTo(0, 0); }, 0); },
+  watch: () => { const it = get(over.win); if (it.type === 'film') { setTimeout(shut, 0); return; } change(it.id, { t: Date.now(), ...(place(it) === 'voir' && !it.rv && it.type !== 'film' ? { pl: 'cours' } : {}) }, it.title + ' est dans « Je regarde »'); ui.page = 'moment'; setTimeout(() => { shut(); scrollTo(0, 0); }, 0); },
   setok: async () => {
     const t = $('#token').value.trim(), m = $('#tmdb').value.trim();
     if (m) { conf.tmdb = m; for (const it of items) if (it.type !== 'anime' && net[it.id]) net[it.id].re = 1; }
@@ -1536,7 +1569,7 @@ const ACT = {
     if (over?.name === 'settings') { over.msg = gh.err || 'C’est relié. Fais pareil sur ton autre appareil.'; paint(); }
     check();
   },
-  unlink: () => { conf = { token: '', gist: '', tmdb: '' }; store('conf', conf); over.msg = 'Clés oubliées sur cet appareil.'; paint(); draw(); },
+  unlink: () => { conf = { ...conf, token: '', gist: '', tmdb: '' }; store('conf', conf); over.msg = 'Clés oubliées sur cet appareil.'; paint(); draw(); },
   copy: async () => { try { await navigator.clipboard.writeText(JSON.stringify({ items })); over.msg = 'Liste copiée. Colle-la dans une note pour la garder.'; } catch (e) { over.msg = 'La copie est bloquée par le navigateur.'; } paint(); },
   copytxt: async () => { try { await navigator.clipboard.writeText(asText()); over.msg = 'Liste copiée en texte. Colle-la dans Claude ou ChatGPT.'; } catch (e) { over.msg = 'La copie est bloquée par le navigateur.'; } paint(); },
   paste: () => { over.paste = true; paint(); $('#backup').focus(); },
@@ -1715,9 +1748,12 @@ const tmdb = (path, args) => {
   return ask('TMDB', address('https://api.themoviedb.org/3/' + path, { language: 'fr-FR', ...args, ...(v4 ? {} : { api_key: conf.tmdb }) }), v4 ? { headers: { Authorization: 'Bearer ' + conf.tmdb } } : {});
 };
 const TMDB_IMG = 'https://image.tmdb.org/t/p/';
+// Dans une recherche, le titre qui porte exactement ce nom passe avant le premier de la liste.
+const exactHit = (l, query) => { const want = norm(query); return want && (l || []).find((x) => [x.title, x.name, x.original_title, x.original_name].some((n) => n && norm(n) === want)); };
+const bestHit = (l, query) => (exactHit(l, query) || l?.[0])?.id;
 async function readTmdb(it) {
   const film = it.type === 'film', kind = film ? 'movie' : 'tv', [query, year] = find(it);
-  const id = picked(it, 't') || (await tmdb('search/' + kind, { query, ...(year ? { [film ? 'primary_release_year' : 'first_air_date_year']: year } : {}) })).results?.[0]?.id;
+  const id = picked(it, 't') || bestHit((await tmdb('search/' + kind, { query, ...(year ? { [film ? 'primary_release_year' : 'first_air_date_year']: year } : {}) })).results, query);
   if (!id) return film ? (await readFilms([it]))[0] : readMaze(it);
   const d = await tmdb(kind + '/' + id), e = d.next_episode_to_air;
   const out = { v: V, ck: Date.now(), by: 't', tm: id, img: d.poster_path ? TMDB_IMG + 'w342' + d.poster_path : net[it.id]?.img || '', al: [d.name, d.original_name, d.title, d.original_title].filter(Boolean), g: genres((d.genres || []).map((x) => x.id), GT), anim: (d.genres || []).some((x) => x.id === 16) ? 1 : 0 };
@@ -1883,6 +1919,37 @@ async function run(name) {
   job.on.delete(name);
   if (fails < 3) delete job.err[name];
 }
+// Titre noté par Autoplay et que le site de son type ne connaît pas sous ce nom : souvent un film pris pour un épisode, ou une série prise pour un animé.
+// On ne touche ni aux titres corrigés à la main, ni à ceux que tu as choisis dans une recherche.
+const doubtful = (it) => { const n = net[it.id], want = norm(it.title); return !!n?.ck && !n.re && !it.tf && !it.aid && !it.find && (!!n.none || !(n.al || []).some((x) => norm(x) === want)); };
+async function realType(it) {
+  if (conf.tmdb) {
+    const x = exactHit(((await tmdb('search/multi', { query: it.title })).results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv'), it.title);
+    return !x ? '' : x.media_type === 'movie' ? 'film' : (x.genre_ids || []).includes(16) && ['ja', 'zh', 'ko'].includes(x.original_language) ? 'anime' : 'serie';
+  }
+  const as = (type) => ({ ...it, id: slug(type, it.title), type, src: '' });
+  if (it.type !== 'serie') { const n = await readMaze(as('serie')); if (!n.none && (n.al || []).some((x) => norm(x) === norm(it.title))) return n.anim && it.type === 'anime' ? '' : 'serie'; }
+  return it.type !== 'film' && net[it.id]?.none && !(await readFilms([as('film')]))[0].none ? 'film' : '';
+}
+let repairing = false;
+async function repair() {
+  if (repairing) return false;
+  repairing = true;
+  let n = 0;
+  try {
+    for (const it of alive().filter((x) => x.url && x.t && !net[x.id]?.gt && doubtful(x))) {
+      const type = await realType(it);
+      if (net[it.id]) net[it.id].gt = 1; // une seule fois par vérification
+      const now = get(it.id);
+      if (type && now && type !== now.type && doubtful(now)) { retype(now, type); toast(now.title + ' rangé dans ' + TYPES[type], true); n++; }
+      await wait(700);
+    }
+  } catch (e) { /* site injoignable : à la prochaine vérification */ }
+  repairing = false;
+  store('net', net);
+  if (n) refresh();
+  return n > 0;
+}
 async function check() {
   if (!navigator.onLine) return;
   const all = Object.keys(LANES).filter((name) => !job.on.has(name)).map(run);
@@ -1890,6 +1957,7 @@ async function check() {
   await Promise.all(all);
   if (over?.name === 'sync') paint();
   runSug();
+  if (await repair()) check(); // affiches et saisons des titres rangés ailleurs
 }
 
 // ----- Suggestions : AniList (animés, sans clé) et TMDB (séries et films, avec clé). Chargées dès que le site concerné a fini les affiches, relues tous les 14 jours.
@@ -1910,7 +1978,7 @@ async function sugAni(ids) {
 }
 async function sugTmdb(it) {
   const film = it.type === 'film', kind = film ? 'movie' : 'tv', [query, year] = find(it);
-  const id = picked(it, 't') || net[it.id]?.tm || (await tmdb('search/' + kind, { query, ...(year ? { [film ? 'primary_release_year' : 'first_air_date_year']: year } : {}) })).results?.[0]?.id;
+  const id = picked(it, 't') || net[it.id]?.tm || bestHit((await tmdb('search/' + kind, { query, ...(year ? { [film ? 'primary_release_year' : 'first_air_date_year']: year } : {}) })).results, query);
   if (!id) return [];
   return ((await tmdb(kind + '/' + id + '/recommendations')).results || []).filter((x) => x.poster_path && (x.name || x.title)).slice(0, 8)
     .map((x) => ({ src: 't', id: x.id, type: film ? 'film' : 'serie', t: x.name || x.title, img: TMDB_IMG + 'w342' + x.poster_path, sc: Math.round((x.vote_average || 0) * 10), g: genres(x.genre_ids || [], GT) }));
@@ -2269,7 +2337,7 @@ const num = (x, max) => Math.min(max, Math.max(0, Math.floor(+x) || 0));
 function clean(x) {
   if (!x || typeof x.title !== 'string' || !TYPES[x.type]) return null;
   const g = (Array.isArray(x.g) ? x.g : []).filter((k) => CAT[k]);
-  return { id: String(x.id || slug(x.type, x.title)), type: x.type, title: x.title.slice(0, 200), find: String(x.find || ''), aid: num(x.aid, 1e9), g: g.length ? g : ['Z'], gl: x.gl ? 1 : 0, s: num(x.s, 99), rv: x.rv ? 1 : 0, src: ['a', 't', 'm', 'w'].includes(x.src) ? x.src : '', ep: num(x.ep, 99999), tot: num(x.tot, 99999), pl: ['cours', 'voir', 'vus'].includes(x.pl) ? x.pl : '', vn: num(x.vn, 99), vb: ['t', 'm'].includes(x.vb) ? x.vb : '', memo: String(x.memo || '').slice(0, 2000), ...(x.an === 0 || x.an === 1 ? { an: x.an } : {}), url: safeUrl(x.url), nx: safeUrl(x.nx), ...(x.lk ? { lk: { s: num(x.lk.s, 99), e: num(x.lk.e, 99999), as: num(x.lk.as, 99), ae: num(x.lk.ae, 99999), ...(x.lk.n ? { n: 1 } : {}) } } : {}), t: num(x.t, 9e15), u: num(x.u, 9e15), ...(x.x ? { x: 1 } : {}) };
+  return { id: String(x.id || slug(x.type, x.title)), type: x.type, title: x.title.slice(0, 200), find: String(x.find || ''), aid: num(x.aid, 1e9), g: g.length ? g : ['Z'], gl: x.gl ? 1 : 0, ...(x.tf ? { tf: 1 } : {}), s: num(x.s, 99), rv: x.rv ? 1 : 0, src: ['a', 't', 'm', 'w'].includes(x.src) ? x.src : '', ep: num(x.ep, 99999), tot: num(x.tot, 99999), pl: ['cours', 'voir', 'vus'].includes(x.pl) ? x.pl : '', vn: num(x.vn, 99), vb: ['t', 'm'].includes(x.vb) ? x.vb : '', memo: String(x.memo || '').slice(0, 2000), ...(x.an === 0 || x.an === 1 ? { an: x.an } : {}), url: safeUrl(x.url), nx: safeUrl(x.nx), ...(x.lk ? { lk: { s: num(x.lk.s, 99), e: num(x.lk.e, 99999), as: num(x.lk.as, 99), ae: num(x.lk.ae, 99999), ...(x.lk.n ? { n: 1 } : {}) } } : {}), t: num(x.t, 9e15), ...(x.pt ? { pt: num(x.pt, 9e15) } : {}), u: num(x.u, 9e15), ...(x.x ? { x: 1 } : {}) };
 }
 function merge(remote) {
   const by = new Map(items.map((x) => [x.id, x]));
@@ -2283,25 +2351,36 @@ function split(it, ep) {
   while (k < se.length - 1 && se[k].ep && e > se[k].ep) e -= se[k++].ep;
   return se[k]?.ep && e <= se[k].ep ? [k + 1, e] : null;
 }
-// Ce qu'Autoplay a vu : { updatedAt, items: [{ title, names, type, s, ep, url, next, at }] }
+// Ce qu'Autoplay a vu : { updatedAt, items: [{ title, names, type, s, ep, url, next, at }], pages: [pareil : vidéo lancée, pas encore vue] }
+// Une page lancée met seulement le lien à jour : ni ta progression, ni un titre ajouté.
 function absorb(file) {
   let n = 0;
-  for (const e of Array.isArray(file.items) ? file.items : []) {
+  const list = (x) => (Array.isArray(x) ? x : []);
+  for (const [e, seen] of [...list(file.items).map((x) => [x, true]), ...list(file.pages).map((x) => [x, false])]) {
     if (!e || typeof e.title !== 'string' || !e.title.trim()) continue;
     const at = num(e.at, 9e15), type = TYPES[e.type] ? e.type : 'anime';
     let s = num(e.s, 99), ep = num(e.ep, 99999);
-    // Autoplay confond parfois animé et série : on cherche dans les deux, le même type d'abord. Le nom exact passe avant le nom sans saison.
+    const film = type === 'film', sure = e.sure > 0;
+    // Le même type d'abord, le nom exact avant le nom sans saison. Même nom mais film d'un côté et série de l'autre : c'est ce titre-là,
+    // sauf si Autoplay est sûr et que ta fiche est bien reconnue (Fargo, le film et la série).
     const all = [e.title, ...(Array.isArray(e.names) ? e.names : [])].filter((x) => typeof x === 'string' && norm(x)), exact = new Set(all.map(norm)), roots = new Set(all.map(root).filter((x) => x.length > 2));
-    const near = alive().filter((i) => (i.type === 'film') === (type === 'film')).sort((a, b) => (b.type === type) - (a.type === type));
-    let it = near.find((i) => known(i).some((x) => x && exact.has(norm(x)))) || (type !== 'film' && near.find((i) => known(i).some((x) => x && roots.has(root(x)))));
-    if (it && at <= (it.t || 0)) continue;
-    if (!it) { if (items.some((i) => i.x && exact.has(norm(i.title)) && i.u > at)) continue; it = addItem(type, e.title.trim()); it.s = s; }
+    const near = alive().filter((i) => (i.type === 'film') === film).sort((a, b) => (b.type === type) - (a.type === type)), named = (i) => known(i).some((x) => x && exact.has(norm(x)));
+    let it = near.find(named) || (!film && near.find((i) => known(i).some((x) => x && roots.has(root(x))))) || alive().find((i) => (i.type === 'film') !== film && named(i) && (sure ? doubtful(i) : film || ep < 2));
+    if (it && at <= (seen ? it.t || 0 : Math.max(it.t || 0, it.pt || 0))) continue;
+    if (!it && !seen) continue;
+    if (!it) { if (items.some((i) => i.x && exact.has(norm(i.title)) && i.u > at)) continue; it = addItem(type, e.title.trim()); it.s = s; if (e.sure === 2) it.tf = 1; }
+    else if (sure && it.type !== type && doubtful(it) && (e.sure === 2 || film || it.type === 'film')) it = retype(it, type, e.sure === 2, true);
+    const asFilm = it.type === 'film', blur = film && !asFilm; // blur : Autoplay a cru voir un film, l'épisode n'est pas connu
     // Site sans numéro de saison dans l'adresse : Autoplay dit « saison 1 ». Si c'est l'épisode juste après le tien, c'est bien ta saison.
-    if (s === 1 && it.s > 1 && ep === it.ep + 1 && !SEASON_IN.test(e.url || '')) s = it.s;
-    if (type !== 'film' && it.s > 0) { const t = net[it.id]?.se?.[(s || it.s) - 1]?.ep, c = t && s < 2 && ep > t && split(it, ep); if (c) [s, ep] = c; }
-    if (type === 'film') it.ep = 1;
-    else if (it.s === 0 ? ep > it.ep : s > it.s || (s === it.s && ep > it.ep) || (!s && ep > it.ep)) { if (it.s && s) { if (s !== it.s) it.tot = 0; it.s = s; } it.ep = ep; it.pl = ''; }
-    Object.assign(it, { t: at, url: safeUrl(e.url), nx: safeUrl(e.next), lk: { s: num(e.s, 99), e: num(e.ep, 99999), as: it.s && s ? s : it.s, ae: ep, ...(e.list ? { n: 1 } : {}) }, u: Math.max(at, it.u + 1) });
+    if (!asFilm && s === 1 && it.s > 1 && ep === it.ep + 1 && !SEASON_IN.test(e.url || '')) s = it.s;
+    if (!asFilm && !blur && it.s > 0) { const t = net[it.id]?.se?.[(s || it.s) - 1]?.ep, c = t && s < 2 && ep > t && split(it, ep); if (c) [s, ep] = c; }
+    if (!seen || blur) ;
+    else if (asFilm) it.ep = 1;
+    else if (it.s === 0 ? ep > it.ep : s > it.s || (s === it.s && ep > it.ep) || (!s && ep > it.ep)) { if (it.s && s) { if (s !== it.s) it.tot = 0; it.s = s; } it.ep = ep; it.pl = ''; it.rv = 0; }
+    if (seen) it.t = at;
+    if (at > (it.pt || 0) && (blur || asFilm)) Object.assign(it, { pt: at, url: safeUrl(e.url), nx: '' });
+    else if (at > (it.pt || 0)) Object.assign(it, { pt: at, url: safeUrl(e.url), nx: safeUrl(e.next), lk: { s: num(e.s, 99), e: num(e.ep, 99999), as: it.s && s ? s : it.s, ae: ep, ...(e.list ? { n: 1 } : {}) } });
+    it.u = Math.max(at, it.u + 1);
     n++;
   }
   return n;

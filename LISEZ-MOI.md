@@ -19,7 +19,7 @@ Dans l'appli : bouton en haut à droite, puis « Relier mes appareils ». Colle 
 La clé reste dans le navigateur. Ne l'écris jamais dans ces fichiers.
 
 ## Relier l'extension Autoplay
-Autoplay 2.29.30 (PC) ou 2.31.27 (téléphone) : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
+Autoplay 2.29.36 (PC) ou 2.31.33 (téléphone) : Options, « Relier à Watchlist », même clé GitHub. Relie l'appli en premier.
 Chaque épisode vu à 90 % est noté dans le Gist. L'appli le lit et avance toute seule.
 
 ## Ce que l'extension Autoplay écrit dans le Gist
@@ -29,4 +29,6 @@ Fichier `pc.json` (Chrome) ou `telephone.json` (Firefox) :
       "items": [ { "title": "Dr. Stone", "type": "anime", "s": 4, "ep": 9,
                    "url": "https://…/9", "next": "https://…/10", "at": 1798000000000 } ] }
 
+`pages` (facultatif) : mêmes champs, pour une vidéo lancée mais pas encore vue. Seul le lien de la fiche change, pas la progression.
+`sure` (facultatif) : 1 = film ou série certain, 2 = animé ou série certain aussi, 0 = pas sûr (l'appli garde alors le type de ta fiche).
 `type` : anime, serie ou film. Les dates sont en millisecondes.
